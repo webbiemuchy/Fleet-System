@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Modify this file to customize your launch splash screen -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/mxm_black" />
+    <item
+        android:drawable="@drawable/mxm_foreground"
+        android:width="220dp"
+        android:height="220dp"
+        android:gravity="center" />
+</layer-list>
