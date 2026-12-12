@@ -3,11 +3,12 @@ from decimal import Decimal
 
 from sqlalchemy import Date, ForeignKey, Index, Integer, Numeric, String, text
 from sqlalchemy.orm import Mapped, mapped_column
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class DriverAgreement(Base):
+class DriverAgreement(TenantMixin, Base):
     __tablename__ = "driver_agreements"
     __table_args__ = (Index(
         "uq_driver_agreements_current", "driver_id", unique=True,

@@ -17,9 +17,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
+from app.core.tenant import TenantMixin
 
 
-class Vehicle(Base):
+class Vehicle(TenantMixin, Base):
     __tablename__ = "vehicles"
     __table_args__ = (
         CheckConstraint("year BETWEEN 1886 AND 2100", name="ck_vehicles_year"),
@@ -31,7 +32,7 @@ class Vehicle(Base):
             "status IN ('active', 'maintenance', 'inactive')",
             name="ck_vehicles_status",
         ),
-        UniqueConstraint("registration", name="uq_vehicles_registration"),
+        UniqueConstraint("organization_id", "registration", name="uq_vehicles_org_registration"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

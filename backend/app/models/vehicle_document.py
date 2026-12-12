@@ -2,11 +2,12 @@ from datetime import date, datetime
 
 from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class VehicleDocument(Base):
+class VehicleDocument(TenantMixin, Base):
     __tablename__ = "vehicle_documents"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

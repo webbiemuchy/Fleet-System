@@ -185,11 +185,26 @@ class _AuthGateState extends State<_AuthGate> {
 
   Future<void> _signIn(String email, String password) async {
     final user = await widget.api.signIn(email, password);
+    _finishAuthentication(user);
+  }
+
+  Future<void> _verifyEmail(String email, String code, String? password) async {
+    final user = await widget.api.verifyEmail(email, code, password: password);
+    _finishAuthentication(user);
+  }
+
+  void _finishAuthentication(Map<String, dynamic> user) {
     if (!mounted) return;
     widget.api.startAutoSync();
     unawaited(_initializeNotifications());
     setState(() => _user = user);
   }
+
+  Future<void> _register(String name, String email, String password) =>
+      widget.api.register(name, email, password);
+
+  Future<void> _resendCode(String email) =>
+      widget.api.resendVerification(email);
 
   Future<void> _initializeNotifications() async {
     try {
@@ -216,7 +231,12 @@ class _AuthGateState extends State<_AuthGate> {
     if (!_ready)
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     if (_user == null)
-      return _SignInPage(onSignIn: _signIn, error: _restoreError);
+      return _SignInPage(
+          onSignIn: _signIn,
+          onRegister: _register,
+          onVerify: _verifyEmail,
+          onResend: _resendCode,
+          error: _restoreError);
     final page = _buildPage(widget.path);
     return _OperationsShell(
       api: widget.api,
@@ -273,6 +293,10 @@ class _AuthGateState extends State<_AuthGate> {
             dark: widget.dark,
             setDark: widget.setDark,
             onSignOut: _signOut);
+      case 'team':
+        return (_user!['role'] == 'admin')
+            ? _TeamPage(api: widget.api)
+            : const Center(child: Text('Workspace admin access is required.'));
       default:
         return _DashboardPage(
           api: widget.api,
@@ -287,22 +311,37 @@ class _AuthGateState extends State<_AuthGate> {
 }
 
 class _SignInPage extends StatefulWidget {
-  const _SignInPage({required this.onSignIn, this.error});
+  const _SignInPage(
+      {required this.onSignIn,
+      required this.onRegister,
+      required this.onVerify,
+      required this.onResend,
+      this.error});
   final Future<void> Function(String, String) onSignIn;
+  final Future<void> Function(String, String, String) onRegister;
+  final Future<void> Function(String, String, String?) onVerify;
+  final Future<void> Function(String) onResend;
   final String? error;
   @override
-  State<_SignInPage> createState() => _SignInPageState();
+  State<_SignInPage> createState() => _SignInPageStateV2();
 }
 
-class _SignInPageState extends State<_SignInPage> {
+class _SignInPageStateV2 extends State<_SignInPage> {
+  final _name = TextEditingController();
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _code = TextEditingController();
+  String _mode = 'signin';
+  bool _registrationStarted = false;
   bool _busy = false;
   String? _error;
+
   @override
   void dispose() {
+    _name.dispose();
     _email.dispose();
     _password.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -312,7 +351,42 @@ class _SignInPageState extends State<_SignInPage> {
       _error = null;
     });
     try {
-      await widget.onSignIn(_email.text, _password.text);
+      if (_mode == 'signin') {
+        await widget.onSignIn(_email.text, _password.text);
+      } else if (_mode == 'register') {
+        if (_password.text.length < 12) {
+          throw const FormatException(
+              'Use a password with at least 12 characters.');
+        }
+        await widget.onRegister(_name.text, _email.text, _password.text);
+        if (mounted) {
+          setState(() {
+            _mode = 'verify';
+            _registrationStarted = true;
+          });
+        }
+      } else {
+        await widget.onVerify(
+            _email.text,
+            _code.text,
+            _registrationStarted || _password.text.isEmpty
+                ? null
+                : _password.text);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resend() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.onResend(_email.text);
     } catch (error) {
       if (mounted) setState(() => _error = '$error');
     } finally {
@@ -324,58 +398,125 @@ class _SignInPageState extends State<_SignInPage> {
   Widget build(BuildContext context) => Scaffold(
         body: Center(
             child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 370),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Center(child: _BrandMark(size: 48)),
-                        const SizedBox(height: 18),
-                        Text('MxM Management',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context)
-                                .textTheme
-                                .headlineSmall
-                                ?.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 6),
-                        const Text('Sign in to manage your fleet.',
-                            textAlign: TextAlign.center),
-                        const SizedBox(height: 26),
-                        TextField(
-                            controller: _email,
-                            keyboardType: TextInputType.emailAddress,
-                            autofillHints: const [AutofillHints.username],
-                            decoration: const InputDecoration(
-                                labelText: 'EMAIL',
-                                border: OutlineInputBorder())),
-                        const SizedBox(height: 12),
-                        TextField(
-                            controller: _password,
-                            obscureText: true,
-                            autofillHints: const [AutofillHints.password],
-                            onSubmitted: (_) => _submit(),
-                            decoration: const InputDecoration(
-                                labelText: 'PASSWORD',
-                                border: OutlineInputBorder())),
-                        if (_error != null || widget.error != null) ...[
-                          const SizedBox(height: 10),
-                          Text(_error ?? widget.error!,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error))
-                        ],
-                        const SizedBox(height: 18),
-                        FilledButton(
-                            onPressed: _busy ? null : _submit,
-                            style: FilledButton.styleFrom(
-                                backgroundColor: _lime,
-                                foregroundColor: _ink,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 16)),
-                            child: Text(_busy ? 'Signing in…' : 'Sign in')),
-                      ]),
-                ))),
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 370),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Center(child: _BrandMark(size: 48)),
+                  const SizedBox(height: 18),
+                  Text('MxM Management',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context)
+                          .textTheme
+                          .headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  Text(
+                      switch (_mode) {
+                        'register' => 'Create your private fleet workspace.',
+                        'verify' => 'Enter the code sent to your email.',
+                        _ => 'Sign in to manage your fleet.'
+                      },
+                      textAlign: TextAlign.center),
+                  const SizedBox(height: 26),
+                  if (_mode == 'register') ...[
+                    TextField(
+                        controller: _name,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                            labelText: 'FULL NAME',
+                            border: OutlineInputBorder())),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                      controller: _email,
+                      enabled: _mode != 'verify',
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [AutofillHints.username],
+                      decoration: const InputDecoration(
+                          labelText: 'EMAIL', border: OutlineInputBorder())),
+                  if (_mode == 'signin' ||
+                      _mode == 'register' ||
+                      (_mode == 'verify' && !_registrationStarted)) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                        controller: _password,
+                        obscureText: true,
+                        autofillHints: const [AutofillHints.password],
+                        decoration: InputDecoration(
+                            labelText: _mode == 'verify'
+                                ? 'SET PASSWORD (INVITED USERS)'
+                                : 'PASSWORD',
+                            helperText: _mode == 'register'
+                                ? 'At least 12 characters'
+                                : null,
+                            border: const OutlineInputBorder())),
+                  ],
+                  if (_mode == 'verify') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                        controller: _code,
+                        keyboardType: TextInputType.number,
+                        maxLength: 6,
+                        textAlign: TextAlign.center,
+                        decoration: const InputDecoration(
+                            labelText: 'EMAIL CODE',
+                            border: OutlineInputBorder())),
+                  ],
+                  if (_error != null || widget.error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(_error ?? widget.error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ],
+                  const SizedBox(height: 18),
+                  FilledButton(
+                      onPressed: _busy ? null : _submit,
+                      style: FilledButton.styleFrom(
+                          backgroundColor: _lime,
+                          foregroundColor: _ink,
+                          padding: const EdgeInsets.symmetric(vertical: 16)),
+                      child: Text(_busy
+                          ? 'Please wait…'
+                          : switch (_mode) {
+                              'register' => 'Create account',
+                              'verify' => 'Verify email',
+                              _ => 'Sign in'
+                            })),
+                  if (_mode == 'verify')
+                    TextButton(
+                        onPressed: _busy ? null : _resend,
+                        child: const Text('Resend verification code'))
+                  else ...[
+                    TextButton(
+                        onPressed: _busy
+                            ? null
+                            : () => setState(() {
+                                  _mode = _mode == 'register'
+                                      ? 'signin'
+                                      : 'register';
+                                  _error = null;
+                                }),
+                        child: Text(_mode == 'register'
+                            ? 'Already have an account? Sign in'
+                            : 'New here? Create an account')),
+                    if (_mode == 'signin')
+                      TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() {
+                                    _mode = 'verify';
+                                    _registrationStarted = false;
+                                    _error = null;
+                                  }),
+                          child: const Text('Verify an invited account')),
+                  ],
+                ]),
+          ),
+        )),
       );
 }
 
@@ -495,7 +636,9 @@ class _OperationsShell extends StatelessWidget {
                 ],
               );
             }
-            if (!api.isOnline || api.pendingCount > 0 || api.syncError != null) {
+            if (!api.isOnline ||
+                api.pendingCount > 0 ||
+                api.syncError != null) {
               final message = !api.isOnline
                   ? 'Working offline — ${api.pendingCount} changes queued'
                   : api.syncError ??
@@ -503,8 +646,7 @@ class _OperationsShell extends StatelessWidget {
               return MaterialBanner(
                 backgroundColor: const Color(0xFFFFE2A3),
                 content: Text(message),
-                leading:
-                    Icon(api.isOnline ? Icons.sync : Icons.wifi_off),
+                leading: Icon(api.isOnline ? Icons.sync : Icons.wifi_off),
                 actions: [
                   TextButton(
                     onPressed: () => api.syncPending(retryConflicts: true),
@@ -2176,6 +2318,17 @@ class _SettingsPage extends StatelessWidget {
                 trailing: _StatusPill(
                     (user['role'] as String? ?? 'user').toUpperCase(),
                     tone: 'green'))),
+        if (user['role'] == 'admin') ...[
+          const SizedBox(height: 10),
+          _Panel(
+              child: ListTile(
+            leading: const Icon(Icons.group_add_outlined),
+            title: const Text('Workspace team'),
+            subtitle: const Text('Invite people to share this fleet'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).pushNamed('/team'),
+          )),
+        ],
         const SizedBox(height: 14),
         const _SectionLabel('APPEARANCE'),
         const SizedBox(height: 8),
@@ -2227,6 +2380,139 @@ class _SettingsPage extends StatelessWidget {
       ]);
 }
 
+class _TeamPage extends StatefulWidget {
+  const _TeamPage({required this.api});
+  final FleetApi api;
+  @override
+  State<_TeamPage> createState() => _TeamPageState();
+}
+
+class _TeamPageState extends State<_TeamPage> {
+  late Future<List<Map<String, dynamic>>> _users;
+  @override
+  void initState() {
+    super.initState();
+    _users = widget.api.fetchWorkspaceUsers();
+  }
+
+  void _refresh() => setState(() => _users = widget.api.fetchWorkspaceUsers());
+
+  Future<void> _invite() async {
+    final name = TextEditingController();
+    final email = TextEditingController();
+    String role = 'user';
+    final form = GlobalKey<FormState>();
+    final accepted = await showDialog<bool>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+                  title: const Text('Invite a team member'),
+                  content: Form(
+                      key: form,
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        TextFormField(
+                            controller: name,
+                            decoration:
+                                const InputDecoration(labelText: 'Name'),
+                            validator: (v) => v == null || v.trim().isEmpty
+                                ? 'Enter a name'
+                                : null),
+                        TextFormField(
+                            controller: email,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration:
+                                const InputDecoration(labelText: 'Email'),
+                            validator: (v) => v == null || !v.contains('@')
+                                ? 'Enter a valid email'
+                                : null),
+                        DropdownButtonFormField<String>(
+                            initialValue: role,
+                            decoration: const InputDecoration(
+                                labelText: 'Workspace role'),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'user', child: Text('User')),
+                              DropdownMenuItem(
+                                  value: 'admin', child: Text('Admin'))
+                            ],
+                            onChanged: (v) => update(() => role = v ?? 'user')),
+                        const SizedBox(height: 10),
+                        const Text(
+                            'They will receive a verification code and set their password before signing in.'),
+                      ])),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('Cancel')),
+                    FilledButton(
+                        onPressed: () {
+                          if (form.currentState!.validate()) {
+                            Navigator.pop(context, true);
+                          }
+                        },
+                        child: const Text('Send invite'))
+                  ],
+                )));
+    if (accepted == true) {
+      try {
+        await widget.api.inviteWorkspaceUser(
+            name: name.text, email: email.text, role: role);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Verification invite sent.')));
+          _refresh();
+        }
+      } catch (error) {
+        if (mounted)
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+    name.dispose();
+    email.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('Workspace team')),
+        floatingActionButton: FloatingActionButton.extended(
+            onPressed: _invite,
+            icon: const Icon(Icons.person_add_alt_1),
+            label: const Text('Invite')),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+            future: _users,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError) {
+                return Center(
+                    child: Text('Could not load team: ${snapshot.error}'));
+              }
+              final users = snapshot.data ?? const [];
+              return ListView(padding: const EdgeInsets.all(16), children: [
+                const Text(
+                    'Only people in this workspace can see its vehicles and records.'),
+                const SizedBox(height: 12),
+                for (final user in users)
+                  _Panel(
+                      child: ListTile(
+                    leading: Icon(user['email_verified'] == true
+                        ? Icons.verified_user_outlined
+                        : Icons.mark_email_unread_outlined),
+                    title:
+                        Text(user['display_name'] as String? ?? 'Team member'),
+                    subtitle: Text(
+                        '${user['email'] ?? ''} · ${user['email_verified'] == true ? 'Verified' : 'Pending verification'}'),
+                    trailing: _StatusPill(
+                        (user['role'] as String? ?? 'user').toUpperCase(),
+                        tone: user['role'] == 'admin' ? 'green' : 'neutral'),
+                  )),
+              ]);
+            }),
+      );
+}
+
 class _ReminderToggle extends StatefulWidget {
   const _ReminderToggle({required this.api});
   final FleetApi api;
@@ -2242,11 +2528,12 @@ class _ReminderToggleState extends State<_ReminderToggle> {
   void initState() {
     super.initState();
     ReminderNotificationService.instance.isEnabled().then((value) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _enabled = value;
           _ready = true;
         });
+      }
     });
   }
 
@@ -2257,10 +2544,11 @@ class _ReminderToggleState extends State<_ReminderToggle> {
           .setEnabled(value, widget.api);
       if (mounted) {
         setState(() => _enabled = allowed && value);
-        if (!allowed)
+        if (!allowed) {
           ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
               content: Text(
                   'Allow notifications in system settings to enable alerts.')));
+        }
       }
     } finally {
       if (mounted) setState(() => _busy = false);

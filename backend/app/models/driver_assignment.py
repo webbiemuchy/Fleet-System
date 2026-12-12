@@ -2,11 +2,12 @@ from datetime import date
 
 from sqlalchemy import Date, ForeignKey, Index, Integer, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class DriverAssignment(Base):
+class DriverAssignment(TenantMixin, Base):
     __tablename__ = "driver_assignments"
     __table_args__ = (
         Index(

@@ -13,11 +13,12 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class PaymentObligation(Base):
+class PaymentObligation(TenantMixin, Base):
     __tablename__ = "payment_obligations"
     __table_args__ = (
         CheckConstraint(

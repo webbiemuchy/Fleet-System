@@ -232,6 +232,9 @@ class _MemoryOfflineStore implements FleetOfflineStoreContract {
   var _nextId = 1;
 
   @override
+  void setNamespace(String namespace) {}
+
+  @override
   Future<void> saveResponse(String key, Object? value) async {
     cache[key] = value;
   }

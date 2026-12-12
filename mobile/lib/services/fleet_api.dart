@@ -51,10 +51,15 @@ class FleetApi extends ChangeNotifier {
     _accessToken = await _secureStorage.read(key: 'mxm_access_token');
     if (_accessToken == null) return null;
     final savedUser = await _secureStorage.read(key: 'mxm_signed_in_user');
+    if (savedUser != null) {
+      _setOfflineNamespace(
+          Map<String, dynamic>.from(jsonDecode(savedUser) as Map));
+    }
     try {
       final user =
           await _send('GET', _baseUri.resolve('/api/v1/auth/me').toString());
       _signedInUser = Map<String, dynamic>.from(user as Map);
+      _setOfflineNamespace(_signedInUser!);
       await _secureStorage.write(
           key: 'mxm_signed_in_user', value: jsonEncode(_signedInUser));
       _online = true;
@@ -100,6 +105,7 @@ class FleetApi extends ChangeNotifier {
     }
     _accessToken = response['access_token']! as String;
     _signedInUser = Map<String, dynamic>.from(response['user'] as Map);
+    _setOfflineNamespace(_signedInUser!);
     _sessionExpired = false;
     _online = true;
     _syncError = null;
@@ -110,13 +116,78 @@ class FleetApi extends ChangeNotifier {
     return _signedInUser!;
   }
 
+  Future<void> register(String name, String email, String password) async {
+    await _send('POST', _baseUri.resolve('/api/v1/auth/register').toString(),
+        body: {
+          'display_name': name.trim(),
+          'email': email.trim().toLowerCase(),
+          'password': password,
+        });
+  }
+
+  Future<void> resendVerification(String email) async {
+    await _send(
+        'POST', _baseUri.resolve('/api/v1/auth/resend-verification').toString(),
+        body: {'email': email.trim().toLowerCase()});
+  }
+
+  Future<Map<String, dynamic>> verifyEmail(String email, String code,
+      {String? password}) async {
+    final response = await _send(
+        'POST', _baseUri.resolve('/api/v1/auth/verify-email').toString(),
+        body: {
+          'email': email.trim().toLowerCase(),
+          'code': code.trim(),
+          if (password != null && password.isNotEmpty) 'password': password,
+        });
+    if (response is! Map<String, dynamic> ||
+        response['access_token'] is! String ||
+        response['user'] is! Map) {
+      throw const FormatException('The verification response was invalid.');
+    }
+    _accessToken = response['access_token']! as String;
+    _signedInUser = Map<String, dynamic>.from(response['user'] as Map);
+    _setOfflineNamespace(_signedInUser!);
+    _sessionExpired = false;
+    _online = true;
+    await _secureStorage.write(key: 'mxm_access_token', value: _accessToken);
+    await _secureStorage.write(
+        key: 'mxm_signed_in_user', value: jsonEncode(_signedInUser));
+    notifyListeners();
+    return _signedInUser!;
+  }
+
+  Future<List<Map<String, dynamic>>> fetchWorkspaceUsers() async {
+    final response = await _request('GET', '/api/v1/auth/users');
+    if (response is! List) throw const FormatException('Invalid team list.');
+    return response.cast<Map<String, dynamic>>();
+  }
+
+  Future<void> inviteWorkspaceUser({
+    required String name,
+    required String email,
+    required String role,
+  }) async {
+    await _request('POST', '/api/v1/auth/users', body: {
+      'display_name': name.trim(),
+      'email': email.trim().toLowerCase(),
+      'role': role,
+    });
+  }
+
   Future<void> signOut() async {
     _accessToken = null;
     _signedInUser = null;
+    _offline.setNamespace('signed-out');
     _sessionExpired = false;
     await _secureStorage.delete(key: 'mxm_access_token');
     await _secureStorage.delete(key: 'mxm_signed_in_user');
     notifyListeners();
+  }
+
+  void _setOfflineNamespace(Map<String, dynamic> user) {
+    final workspaceId = user['organization_id'] ?? user['id'];
+    _offline.setNamespace('workspace_$workspaceId');
   }
 
   void startAutoSync() {
@@ -711,10 +782,10 @@ class FleetApi extends ChangeNotifier {
         request.body = jsonEncode(body);
       }
       final streamed =
-          await client.send(request).timeout(const Duration(seconds: 12));
+          await client.send(request).timeout(const Duration(seconds: 75));
       final responseBody = await streamed.stream
           .bytesToString()
-          .timeout(const Duration(seconds: 12));
+          .timeout(const Duration(seconds: 75));
       if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
         var message = switch (streamed.statusCode) {
           401 || 403 => 'You do not have permission to do that.',

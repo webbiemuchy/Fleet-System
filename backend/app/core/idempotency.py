@@ -21,6 +21,9 @@ class IdempotencyMiddleware:
         if not key or len(key) > 128:
             await self.app(scope, receive, send)
             return
+        # The same client key must not replay one workspace's response to another.
+        authorization = headers.get(b"authorization", b"")
+        key = hashlib.sha256(authorization + b":" + key.encode()).hexdigest()
 
         chunks = []
         more = True

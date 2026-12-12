@@ -2,11 +2,12 @@ from datetime import date, datetime
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class Reminder(Base):
+class Reminder(TenantMixin, Base):
     __tablename__ = "reminders"
     __table_args__ = (
         UniqueConstraint("maintenance_id", name="uq_reminders_maintenance"),

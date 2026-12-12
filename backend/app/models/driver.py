@@ -18,9 +18,10 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
+from app.core.tenant import TenantMixin
 
 
-class Driver(Base):
+class Driver(TenantMixin, Base):
     __tablename__ = "drivers"
     __table_args__ = (
         CheckConstraint(

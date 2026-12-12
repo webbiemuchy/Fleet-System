@@ -58,19 +58,20 @@ inactivity. Check the providers' current limits before deploying.
    flutter build apk --release --dart-define=API_BASE_URL=https://your-api.onrender.com
    ```
 
-The API requires a signed-in account for all business data. Set a unique,
+The API requires a verified email account for all business data. Anyone can
+register from the app; each new account creates a separate fleet workspace.
+Workspace admins can invite team members who must verify their email before
+signing in. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
+`SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_STARTTLS` on Render to deliver
+verification codes. The initial rollout migration intentionally clears all
+existing user accounts and fleet records so the deployment starts clean.
+
+Set a unique,
 random `JWT_SECRET` of at least 32 characters in production; Render prompts for
 this secret. Never use the local development fallback in a public deployment.
-The first administrator is created from the backend after the database
-migrations have run:
-
-```powershell
-cd backend
-python -m app.cli create-user admin@example.com "Fleet Administrator" --role admin
-```
-
-The command prompts for a password (at least 12 characters). An administrator
-can provision additional user accounts through `POST /api/v1/auth/users`.
+Passwords must be at least 12 characters. An administrator can invite
+additional users through the app's **Workspace team** page or
+`POST /api/v1/auth/users`.
 Do not put database credentials or account passwords in the Flutter app or in
 source control.
 

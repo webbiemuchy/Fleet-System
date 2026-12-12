@@ -11,4 +11,5 @@ from app.models.vehicle_document import VehicleDocument
 from app.models.reminder import Reminder
 from app.models.idempotency_record import IdempotencyRecord
 from app.models.user import User
+from app.models.organization import Organization
 

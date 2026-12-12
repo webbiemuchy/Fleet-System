@@ -21,6 +21,7 @@ class QueuedMutation {
 }
 
 abstract interface class FleetOfflineStoreContract {
+  void setNamespace(String namespace);
   Future<void> saveResponse(String key, Object? value);
   Future<Object?> cachedResponse(String key);
   Future<Map<String, dynamic>?> cachedEntity(String collectionPath, int id);

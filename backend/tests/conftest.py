@@ -8,6 +8,7 @@ from app.core.auth import hash_password
 from app.core.database import Base, get_db
 from app.main import app
 from app.models.user import User
+from app.models.organization import Organization
 
 
 @pytest.fixture
@@ -20,11 +21,16 @@ def client():
     Base.metadata.create_all(bind=engine)
     test_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
     with test_session() as db:
+        organization = Organization(name="Test Fleet")
+        db.add(organization)
+        db.flush()
         db.add(User(
+            organization_id=organization.id,
             email="admin@example.com",
             display_name="Fleet Admin",
             password_hash=hash_password("test-password-123"),
             role="admin",
+            email_verified=True,
         ))
         db.commit()
 

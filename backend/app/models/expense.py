@@ -3,11 +3,12 @@ from decimal import Decimal
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class Expense(Base):
+class Expense(TenantMixin, Base):
     __tablename__ = "expenses"
     __table_args__ = (
         CheckConstraint("amount > 0", name="ck_expenses_amount_positive"),

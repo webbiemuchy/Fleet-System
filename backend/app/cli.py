@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.core.auth import hash_password
 from app.core.database import SessionLocal
+from app.models.organization import Organization
 from app.models.user import User
 
 
@@ -23,7 +24,13 @@ def main() -> None:
         email = args.email.strip().lower()
         if db.scalar(select(User.id).where(User.email == email)) is not None:
             parser.error("An account with that email already exists.")
-        db.add(User(email=email, display_name=args.display_name.strip(), password_hash=hash_password(password), role=args.role))
+        organization = Organization(name=f"{args.display_name.strip()}'s Fleet")
+        db.add(organization)
+        db.flush()
+        db.add(User(organization_id=organization.id, email=email,
+                    display_name=args.display_name.strip(),
+                    password_hash=hash_password(password), role=args.role,
+                    email_verified=True))
         db.commit()
     print(f"Created {args.role} account for {email}.")
 

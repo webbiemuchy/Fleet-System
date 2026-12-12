@@ -9,24 +9,30 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
   FleetOfflineStore._();
 
   static final FleetOfflineStore instance = FleetOfflineStore._();
-  Database? _database;
+  final Map<String, Future<Database>> _databases = {};
+  String _namespace = 'signed-out';
+
+  @override
+  void setNamespace(String namespace) {
+    _namespace = namespace.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+  }
 
   Future<Database> get database async {
-    if (_database != null) return _database!;
-    final root = await getDatabasesPath();
-    _database = await openDatabase(
-      p.join(root, 'mxm_fleet_offline.db'),
-      version: 1,
-      onCreate: (db, _) async {
-        await db.execute(
-            'CREATE TABLE response_cache (cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, saved_at TEXT NOT NULL)');
-        await db.execute(
-            'CREATE TABLE mutation_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, mutation_key TEXT UNIQUE NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, local_id INTEGER, state TEXT NOT NULL DEFAULT \'pending\', error TEXT, created_at TEXT NOT NULL)');
-        await db.execute(
-            'CREATE TABLE id_map (local_id INTEGER PRIMARY KEY, remote_id INTEGER NOT NULL)');
-      },
-    );
-    return _database!;
+    return _databases.putIfAbsent(_namespace, () async {
+      final root = await getDatabasesPath();
+      return openDatabase(
+        p.join(root, 'mxm_fleet_offline_$_namespace.db'),
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute(
+              'CREATE TABLE response_cache (cache_key TEXT PRIMARY KEY, payload TEXT NOT NULL, saved_at TEXT NOT NULL)');
+          await db.execute(
+              'CREATE TABLE mutation_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, mutation_key TEXT UNIQUE NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, body TEXT NOT NULL, local_id INTEGER, state TEXT NOT NULL DEFAULT \'pending\', error TEXT, created_at TEXT NOT NULL)');
+          await db.execute(
+              'CREATE TABLE id_map (local_id INTEGER PRIMARY KEY, remote_id INTEGER NOT NULL)');
+        },
+      );
+    });
   }
 
   @override

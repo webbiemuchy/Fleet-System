@@ -12,6 +12,14 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
   static const _cacheKey = 'mxm_web_response_cache';
   static const _queueKey = 'mxm_web_mutation_queue';
   static const _idMapKey = 'mxm_web_id_map';
+  String _namespace = 'signed-out';
+
+  @override
+  void setNamespace(String namespace) {
+    _namespace = namespace.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+  }
+
+  String _key(String key) => '${key}_$_namespace';
 
   Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
@@ -25,7 +33,7 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
       (await _prefs).setString(key, jsonEncode(value));
 
   Future<List<Map<String, dynamic>>> _queue() async {
-    final value = (await _prefs).getString(_queueKey);
+    final value = (await _prefs).getString(_key(_queueKey));
     if (value == null) return [];
     return (jsonDecode(value) as List)
         .map((item) => Map<String, dynamic>.from(item as Map))
@@ -33,23 +41,23 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
   }
 
   Future<void> _saveQueue(List<Map<String, dynamic>> queue) async =>
-      (await _prefs).setString(_queueKey, jsonEncode(queue));
+      (await _prefs).setString(_key(_queueKey), jsonEncode(queue));
 
   @override
   Future<void> saveResponse(String key, Object? value) async {
-    final cache = await _jsonMap(_cacheKey);
+    final cache = await _jsonMap(_key(_cacheKey));
     cache[key] = value;
-    await _writeMap(_cacheKey, cache);
+    await _writeMap(_key(_cacheKey), cache);
   }
 
   @override
   Future<Object?> cachedResponse(String key) async =>
-      (await _jsonMap(_cacheKey))[key];
+      (await _jsonMap(_key(_cacheKey)))[key];
 
   @override
   Future<Map<String, dynamic>?> cachedEntity(
       String collectionPath, int id) async {
-    final cache = await _jsonMap(_cacheKey);
+    final cache = await _jsonMap(_key(_cacheKey));
     for (final entry in cache.entries) {
       if (Uri.tryParse(entry.key)?.path != collectionPath) continue;
       final payload = entry.value;
@@ -136,18 +144,18 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
 
   @override
   Future<void> mapLocalId(int localId, int remoteId) async {
-    final ids = await _jsonMap(_idMapKey);
+    final ids = await _jsonMap(_key(_idMapKey));
     ids['$localId'] = remoteId;
-    await _writeMap(_idMapKey, ids);
+    await _writeMap(_key(_idMapKey), ids);
   }
 
   @override
   Future<int?> remoteId(int localId) async =>
-      (await _jsonMap(_idMapKey))['$localId'] as int?;
+      (await _jsonMap(_key(_idMapKey)))['$localId'] as int?;
 
   @override
   Future<String?> cachedVehicleRegistration(int id) async {
-    final cache = await _jsonMap(_cacheKey);
+    final cache = await _jsonMap(_key(_cacheKey));
     for (final payload in cache.values) {
       if (payload is List) {
         for (final row in payload) {

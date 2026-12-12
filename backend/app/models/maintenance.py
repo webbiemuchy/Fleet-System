@@ -3,11 +3,12 @@ from decimal import Decimal
 
 from sqlalchemy import CheckConstraint, Date, DateTime, ForeignKey, Integer, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class MaintenanceRecord(Base):
+class MaintenanceRecord(TenantMixin, Base):
     __tablename__ = "maintenance_records"
     __table_args__ = (
         CheckConstraint("status IN ('scheduled', 'in_progress', 'completed', 'cancelled')", name="ck_maintenance_status"),

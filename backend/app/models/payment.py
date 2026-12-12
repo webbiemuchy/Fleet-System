@@ -13,11 +13,12 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.tenant import TenantMixin
 
 from app.core.database import Base
 
 
-class Payment(Base):
+class Payment(TenantMixin, Base):
     __tablename__ = "payments"
     __table_args__ = (
         CheckConstraint("amount_received > 0", name="ck_payments_amount_positive"),

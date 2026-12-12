@@ -9,6 +9,12 @@ class Settings(BaseSettings):
         default="local-development-only-change-this-secret-before-deploying",
         min_length=32,
     )
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_starttls: bool = True
 
     @field_validator("database_url")
     @classmethod
