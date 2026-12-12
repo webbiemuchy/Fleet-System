@@ -25,7 +25,9 @@ def _upsert_related_reminder(db: Session, *, category: str, title: str, descript
     criterion = (
         Reminder.obligation_id == obligation_id if obligation_id is not None else
         Reminder.maintenance_id == maintenance_id if maintenance_id is not None else
-        Reminder.document_id == document_id
+        Reminder.document_id == document_id if document_id is not None else
+        (Reminder.driver_id == driver_id) & (Reminder.category == category) if driver_id is not None else
+        (Reminder.vehicle_id == vehicle_id) & (Reminder.category == category)
     )
     reminder = db.scalar(select(Reminder).where(criterion))
     if reminder is None:
@@ -55,6 +57,24 @@ def _sync_reminders(db: Session) -> None:
     through = today + timedelta(days=30)
     for driver in active_drivers:
         generate_obligations(db, driver, through=through)
+        if driver.license_expiry is None:
+            related = db.scalars(select(Reminder).where(Reminder.driver_id == driver.id, Reminder.category == "licence")).all()
+            for item in related:
+                item.status = "dismissed"
+                item.is_read = True
+        else:
+            due_date = driver.license_expiry - timedelta(days=30)
+            _upsert_related_reminder(
+                db,
+                category="licence",
+                title="Driver licence expiry",
+                description=f"{driver.name} · {driver.identification_number or 'licence'} expires {driver.license_expiry.isoformat()}.",
+                due_date=due_date,
+                due_mileage_km=None,
+                vehicle_id=driver.vehicle_id,
+                driver_id=driver.id,
+                priority="high" if due_date <= today + timedelta(days=14) else "normal",
+            )
     obligations = db.scalars(
         select(PaymentObligation).join(Driver).where(
             PaymentObligation.due_date <= through,
@@ -108,6 +128,25 @@ def _sync_reminders(db: Session) -> None:
             vehicle_id=document.vehicle_id, document_id=document.id,
             priority="high" if due_date <= today else "normal",
         )
+
+    for vehicle in db.scalars(select(Vehicle)).all():
+        if vehicle.insurance_expiry is None:
+            related = db.scalars(select(Reminder).where(Reminder.vehicle_id == vehicle.id, Reminder.category == "insurance")).all()
+            for item in related:
+                item.status = "dismissed"
+                item.is_read = True
+        else:
+            due_date = vehicle.insurance_expiry - timedelta(days=30)
+            _upsert_related_reminder(
+                db,
+                category="insurance",
+                title="Vehicle insurance renewal",
+                description=f"{vehicle.registration} insurance expires {vehicle.insurance_expiry.isoformat()}.",
+                due_date=due_date,
+                due_mileage_km=None,
+                vehicle_id=vehicle.id,
+                priority="normal",
+            )
 
     reminders = db.scalars(select(Reminder)).all()
     for reminder in reminders:

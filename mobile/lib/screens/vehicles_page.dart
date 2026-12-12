@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../services/fleet_api.dart';
+import '../services/photo_picker.dart';
 
 class VehiclesPage extends StatefulWidget {
   const VehiclesPage({required this.api, super.key});
@@ -346,6 +349,16 @@ class VehicleFormSheet extends StatefulWidget {
 }
 
 class _VehicleFormSheetState extends State<VehicleFormSheet> {
+  static const _checklistLabels = <String>[
+    'Tyres and spare',
+    'Lights and indicators',
+    'Brakes',
+    'Mirrors and windscreen',
+    'Bodywork',
+    'Safety equipment',
+    'Documents'
+  ];
+
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _registration;
   late final TextEditingController _make;
@@ -354,8 +367,16 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
   late final TextEditingController _odometer;
   late final TextEditingController _type;
   late final TextEditingController _notes;
+  late final TextEditingController _vin;
+  late final TextEditingController _chassis;
+  late final TextEditingController _colour;
+  late final TextEditingController _fuel;
+  late final TextEditingController _weeklyRent;
+  String? _photoData;
   DateTime? _purchaseDate;
   DateTime? _licenseExpiry;
+  DateTime? _insuranceExpiry;
+  late Map<String, bool> _checklist;
   late VehicleStatus _status;
 
   @override
@@ -371,8 +392,21 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
     );
     _type = TextEditingController(text: vehicle?.vehicleType ?? '');
     _notes = TextEditingController(text: vehicle?.notes ?? '');
+    _vin = TextEditingController(text: vehicle?.vin ?? '');
+    _chassis = TextEditingController(text: vehicle?.chassisNumber ?? '');
+    _colour = TextEditingController(text: vehicle?.colour ?? '');
+    _fuel = TextEditingController(text: vehicle?.fuelType ?? '');
+    _weeklyRent = TextEditingController(
+      text: vehicle?.weeklyRentAmount?.toStringAsFixed(2) ?? '',
+    );
+    _photoData = vehicle?.photoData;
     _purchaseDate = vehicle?.purchaseDate;
     _licenseExpiry = vehicle?.licenseExpiry;
+    _insuranceExpiry = vehicle?.insuranceExpiry;
+    _checklist = {
+      for (final label in _checklistLabels)
+        label: vehicle?.checklist[label] ?? false
+    };
     _status = vehicle?.status ?? VehicleStatus.active;
   }
 
@@ -385,6 +419,11 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
     _odometer.dispose();
     _type.dispose();
     _notes.dispose();
+    _vin.dispose();
+    _chassis.dispose();
+    _colour.dispose();
+    _fuel.dispose();
+    _weeklyRent.dispose();
     super.dispose();
   }
 
@@ -420,9 +459,33 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
         vehicleType: _type.text.trim().isEmpty ? null : _type.text.trim(),
         purchaseDate: _purchaseDate,
         licenseExpiry: _licenseExpiry,
+        insuranceExpiry: _insuranceExpiry,
         notes: _notes.text.trim().isEmpty ? null : _notes.text.trim(),
+        vin: _vin.text.trim().isEmpty ? null : _vin.text.trim(),
+        chassisNumber:
+            _chassis.text.trim().isEmpty ? null : _chassis.text.trim(),
+        colour: _colour.text.trim().isEmpty ? null : _colour.text.trim(),
+        checklist: _checklist,
+        fuelType: _fuel.text.trim().isEmpty ? null : _fuel.text.trim(),
+        weeklyRentAmount: _weeklyRent.text.trim().isEmpty
+            ? null
+            : double.parse(_weeklyRent.text.trim()),
+        photoData: _photoData,
       ),
     );
+  }
+
+  Future<void> _choosePhoto() async {
+    try {
+      final bytes = await pickPhotoBytes();
+      if (bytes == null || !mounted) return;
+      setState(() => _photoData = encodeProfilePhoto(bytes, maxDimension: 720));
+    } on FormatException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
   }
 
   @override
@@ -446,6 +509,33 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
               style: Theme.of(context).textTheme.titleLarge,
             ),
             const SizedBox(height: 16),
+            Center(
+                child: Column(children: [
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: _photoData == null
+                      ? Container(
+                          width: 140,
+                          height: 88,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          child: const Icon(Icons.directions_car_outlined,
+                              size: 36))
+                      : Image.memory(base64Decode(_photoData!.split(',').last),
+                          width: 140, height: 88, fit: BoxFit.cover)),
+              TextButton.icon(
+                  onPressed: _choosePhoto,
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: Text(_photoData == null
+                      ? 'Add vehicle photo'
+                      : 'Change photo')),
+              if (_photoData != null)
+                TextButton(
+                    onPressed: () => setState(() => _photoData = null),
+                    child: const Text('Remove photo')),
+            ])),
+            const SizedBox(height: 8),
             TextFormField(
               controller: _registration,
               textCapitalization: TextCapitalization.characters,
@@ -522,11 +612,44 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
               controller: _odometer,
               keyboardType: TextInputType.number,
               decoration: const InputDecoration(
-                labelText: 'Odometer (km, optional)',
+                labelText: 'Mileage (km, optional)',
                 border: OutlineInputBorder(),
               ),
               validator: _validOdometer,
             ),
+            const SizedBox(height: 12),
+            TextFormField(
+                controller: _weeklyRent,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                    labelText: 'Weekly rent',
+                    prefixText: '\$ ',
+                    border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            TextFormField(
+                controller: _vin,
+                decoration: const InputDecoration(
+                    labelText: 'VIN (optional)', border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            TextFormField(
+                controller: _chassis,
+                decoration: const InputDecoration(
+                    labelText: 'Chassis number (optional)',
+                    border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            TextFormField(
+                controller: _colour,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                    labelText: 'Colour (optional)',
+                    border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            TextFormField(
+                controller: _fuel,
+                decoration: const InputDecoration(
+                    labelText: 'Fuel type (optional)',
+                    border: OutlineInputBorder())),
             const SizedBox(height: 12),
             TextFormField(
               controller: _type,
@@ -546,8 +669,8 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
               },
               icon: const Icon(Icons.calendar_month),
               label: Text(_purchaseDate == null
-                  ? 'Purchase date (optional)'
-                  : 'Purchased ${_formatDate(_purchaseDate!)}'),
+                  ? 'Date of collection (optional)'
+                  : 'Collected ${_formatDate(_purchaseDate!)}'),
             ),
             OutlinedButton.icon(
               onPressed: () async {
@@ -564,6 +687,22 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                   ? 'Licence expiry (optional)'
                   : 'Licence expires ${_formatDate(_licenseExpiry!)}'),
             ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final value = await showDatePicker(
+                    context: context,
+                    initialDate: _insuranceExpiry ??
+                        DateTime.now().add(const Duration(days: 365)),
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime(2100));
+                if (value != null) setState(() => _insuranceExpiry = value);
+              },
+              icon: const Icon(Icons.shield_outlined),
+              label: Text(_insuranceExpiry == null
+                  ? 'Insurance expiry (optional)'
+                  : 'Insurance expires ${_formatDate(_insuranceExpiry!)}'),
+            ),
             const SizedBox(height: 12),
             TextFormField(
                 controller: _notes,
@@ -571,6 +710,24 @@ class _VehicleFormSheetState extends State<VehicleFormSheet> {
                 decoration: const InputDecoration(
                     labelText: 'Notes (optional)',
                     border: OutlineInputBorder())),
+            const SizedBox(height: 12),
+            Card(
+                child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Vehicle checklist',
+                              style: Theme.of(context).textTheme.titleSmall),
+                          for (final label in _checklistLabels)
+                            CheckboxListTile(
+                                dense: true,
+                                contentPadding: EdgeInsets.zero,
+                                title: Text(label),
+                                value: _checklist[label] ?? false,
+                                onChanged: (checked) => setState(
+                                    () => _checklist[label] = checked ?? false))
+                        ]))),
             const SizedBox(height: 16),
             FilledButton(
               onPressed: _submit,

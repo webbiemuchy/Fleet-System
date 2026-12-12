@@ -12,8 +12,9 @@ import 'screens/vehicles_hub_page.dart';
 import 'services/fleet_api.dart';
 import 'services/reminder_notification_service.dart';
 import 'mxm_wordmark.dart';
+import 'operations_app.dart';
 
-void main() => runApp(const MxmFleetApp());
+void main() => runApp(const OperationsApp());
 
 class MxmFleetApp extends StatefulWidget {
   const MxmFleetApp({super.key});

@@ -6,10 +6,12 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Date,
     ForeignKey,
     Integer,
     Numeric,
     String,
+    Text,
     func,
     text,
 )
@@ -34,6 +36,16 @@ class Driver(Base):
     name: Mapped[str] = mapped_column(String(120))
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     identification_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    photo_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    qualifications: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    next_of_kin_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    next_of_kin_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    next_of_kin_id_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    id_document_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_document_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    license_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    duty_status: Mapped[str] = mapped_column(String(16), default="on_duty", server_default=text("'on_duty'"))
+    joined_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     vehicle_id: Mapped[int | None] = mapped_column(
         ForeignKey("vehicles.id", ondelete="SET NULL"), nullable=True
     )

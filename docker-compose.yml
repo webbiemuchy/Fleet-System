@@ -20,6 +20,7 @@ services:
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     environment:
       DATABASE_URL: postgresql+psycopg://fleetwise:fleetwise@db:5432/fleetwise
+      JWT_SECRET: ${JWT_SECRET:-local-development-only-change-this-secret-before-deploying}
     ports:
       - "8000:8000"
     volumes:

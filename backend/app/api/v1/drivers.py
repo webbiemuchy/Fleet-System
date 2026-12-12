@@ -101,6 +101,16 @@ def _driver_response(db: Session, driver: Driver) -> DriverRead:
         is_active=driver.is_active,
         identification_number=driver.identification_number,
         agreement_end_date=driver.agreement_end_date,
+        photo_data=driver.photo_data,
+        qualifications=driver.qualifications,
+        next_of_kin_name=driver.next_of_kin_name,
+        next_of_kin_phone=driver.next_of_kin_phone,
+        next_of_kin_id_number=driver.next_of_kin_id_number,
+        id_document_data=driver.id_document_data,
+        license_document_data=driver.license_document_data,
+        license_expiry=driver.license_expiry,
+        duty_status=driver.duty_status,
+        joined_date=driver.joined_date,
     )
 
 
@@ -119,7 +129,9 @@ def list_drivers(
 @router.post("", response_model=DriverRead, status_code=status.HTTP_201_CREATED)
 def create_driver(payload: DriverCreate, db: Session = Depends(get_db)) -> DriverRead:
     vehicle = db.get(Vehicle, payload.vehicle_id)
-    if vehicle is None or vehicle.status != "active":
+    if vehicle is None:
+        raise HTTPException(status_code=404, detail="Vehicle not found.")
+    if vehicle.status != "active":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Choose an active vehicle that is not in maintenance."
         )
@@ -214,13 +226,6 @@ def assign_driver(driver_id: int, payload: AssignmentCreate, db: Session = Depen
     vehicle = db.get(Vehicle, vehicle_id) if isinstance(vehicle_id, int) else None
     if vehicle is None or vehicle.status != "active":
         raise HTTPException(status_code=404, detail="Available vehicle not found.")
-    occupied = db.scalar(select(DriverAssignment).where(
-        DriverAssignment.vehicle_id == vehicle.id,
-        DriverAssignment.end_date.is_(None),
-        DriverAssignment.driver_id != driver.id,
-    ))
-    if occupied is not None:
-        raise HTTPException(status_code=409, detail="This vehicle already has an active driver.")
     existing = db.scalars(
         select(DriverAssignment).where(
             DriverAssignment.end_date.is_(None),
@@ -321,6 +326,16 @@ def edit_driver(driver_id: int, payload: DriverEdit, db: Session = Depends(get_d
     driver.name = payload.name
     driver.phone = payload.phone
     driver.identification_number = payload.identification_number
+    driver.photo_data = payload.photo_data
+    driver.qualifications = payload.qualifications
+    driver.next_of_kin_name = payload.next_of_kin_name
+    driver.next_of_kin_phone = payload.next_of_kin_phone
+    driver.next_of_kin_id_number = payload.next_of_kin_id_number
+    driver.id_document_data = payload.id_document_data
+    driver.license_document_data = payload.license_document_data
+    driver.license_expiry = payload.license_expiry
+    driver.duty_status = payload.duty_status
+    driver.joined_date = payload.joined_date
     driver.vehicle_id = vehicle.id
     previous = db.scalar(select(DriverAgreement).where(
         DriverAgreement.driver_id == driver.id, DriverAgreement.end_date.is_(None)

@@ -1,35 +1,123 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:async';
 import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
 
-import 'offline_store.dart';
+import 'offline_store.dart' if (dart.library.html) 'offline_store_web.dart';
+import 'offline_store_contract.dart';
 
 const _defaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://192.168.137.1:8000',
+  defaultValue: 'http://192.168.88.34:8000',
 );
 
 class FleetApi extends ChangeNotifier {
-  FleetApi({String? baseUrl, HttpClient Function()? clientFactory})
-      : _baseUri = Uri.parse(baseUrl ?? _defaultApiBaseUrl),
-        _clientFactory = clientFactory ?? HttpClient.new;
+  FleetApi({
+    String? baseUrl,
+    http.Client? client,
+    FleetOfflineStoreContract? offlineStore,
+  })  : _baseUri = Uri.parse(baseUrl ?? _defaultApiBaseUrl),
+        _httpClient = client,
+        _offline = offlineStore ?? FleetOfflineStore.instance;
 
   final Uri _baseUri;
-  final HttpClient Function() _clientFactory;
-  final FleetOfflineStore _offline = FleetOfflineStore.instance;
+  final http.Client? _httpClient;
+  final FleetOfflineStoreContract _offline;
   Timer? _syncTimer;
   bool _online = true;
+  bool _forcedOffline = false;
   bool _syncing = false;
   int _pending = 0;
   int _dataRevision = 0;
+  String? _accessToken;
+  Map<String, dynamic>? _signedInUser;
+  bool _sessionExpired = false;
+  String? _syncError;
+  static const _secureStorage = FlutterSecureStorage();
 
   bool get isOnline => _online;
+  bool get workOffline => _forcedOffline;
   bool get isSyncing => _syncing;
+  bool get sessionExpired => _sessionExpired;
+  String? get syncError => _syncError;
   int get pendingCount => _pending;
   int get dataRevision => _dataRevision;
+  Map<String, dynamic>? get signedInUser => _signedInUser;
+
+  Future<Map<String, dynamic>?> restoreSession() async {
+    _accessToken = await _secureStorage.read(key: 'mxm_access_token');
+    if (_accessToken == null) return null;
+    final savedUser = await _secureStorage.read(key: 'mxm_signed_in_user');
+    try {
+      final user =
+          await _send('GET', _baseUri.resolve('/api/v1/auth/me').toString());
+      _signedInUser = Map<String, dynamic>.from(user as Map);
+      await _secureStorage.write(
+          key: 'mxm_signed_in_user', value: jsonEncode(_signedInUser));
+      _online = true;
+      _sessionExpired = false;
+      return _signedInUser;
+    } on FleetApiException catch (error) {
+      _online = true;
+      if (error.statusCode == 401 && savedUser != null) {
+        _signedInUser = Map<String, dynamic>.from(jsonDecode(savedUser) as Map);
+        _sessionExpired = true;
+        notifyListeners();
+        return _signedInUser;
+      }
+      if (error.statusCode == 401) {
+        await signOut();
+        return null;
+      }
+      rethrow;
+    } on http.ClientException {
+      if (savedUser == null) return null;
+      _signedInUser = Map<String, dynamic>.from(jsonDecode(savedUser) as Map);
+      _online = false;
+      return _signedInUser;
+    } on TimeoutException {
+      if (savedUser == null) return null;
+      _signedInUser = Map<String, dynamic>.from(jsonDecode(savedUser) as Map);
+      _online = false;
+      return _signedInUser;
+    }
+  }
+
+  Future<Map<String, dynamic>> signIn(String email, String password) async {
+    final response = await _send(
+        'POST', _baseUri.resolve('/api/v1/auth/login').toString(),
+        body: {
+          'email': email.trim().toLowerCase(),
+          'password': password,
+        });
+    if (response is! Map<String, dynamic> ||
+        response['access_token'] is! String ||
+        response['user'] is! Map) {
+      throw const FormatException('The sign-in response was invalid.');
+    }
+    _accessToken = response['access_token']! as String;
+    _signedInUser = Map<String, dynamic>.from(response['user'] as Map);
+    _sessionExpired = false;
+    _online = true;
+    _syncError = null;
+    await _secureStorage.write(key: 'mxm_access_token', value: _accessToken);
+    await _secureStorage.write(
+        key: 'mxm_signed_in_user', value: jsonEncode(_signedInUser));
+    notifyListeners();
+    return _signedInUser!;
+  }
+
+  Future<void> signOut() async {
+    _accessToken = null;
+    _signedInUser = null;
+    _sessionExpired = false;
+    await _secureStorage.delete(key: 'mxm_access_token');
+    await _secureStorage.delete(key: 'mxm_signed_in_user');
+    notifyListeners();
+  }
 
   void startAutoSync() {
     _syncTimer ??=
@@ -38,49 +126,82 @@ class FleetApi extends ChangeNotifier {
   }
 
   Future<void> syncPending({bool retryConflicts = false}) async {
+    if (_forcedOffline) return;
     if (_syncing) return;
     _syncing = true;
+    _syncError = null;
     notifyListeners();
     var reachable = false;
     var dataChanged = false;
     try {
       if (retryConflicts) await _offline.retryConflicts();
-      await _send('GET', _baseUri.resolve('/api/v1/').toString());
-      reachable = true;
-      final mutations = await _offline.mutations();
-      for (final mutation
-          in mutations.where((item) => item.state == 'pending')) {
-        try {
-          final body = await _rewriteIds(mutation.body);
-          final path = await _rewritePath(mutation.path);
-          final result = await _send(mutation.method, path,
-              body: body, idempotencyKey: mutation.key);
-          reachable = true;
-          if (mutation.localId != null &&
-              result is Map<String, dynamic> &&
-              result['id'] is int) {
-            await _offline.mapLocalId(mutation.localId!, result['id']! as int);
-          }
-          await _offline.removeMutation(mutation.id);
-          dataChanged = true;
-        } on FleetApiException catch (error) {
-          if (error.statusCode != null && error.statusCode! >= 500) break;
-          if (error.statusCode == 404 && mutation.method == 'DELETE') {
+      var canSync = false;
+      try {
+        await _send('GET', _baseUri.resolve('/api/v1/').toString());
+        reachable = true;
+        canSync = true;
+        _sessionExpired = false;
+      } on FleetApiException catch (error) {
+        reachable = true;
+        _syncError = error.message;
+        if (error.statusCode == 401) _sessionExpired = true;
+      }
+      if (canSync) {
+        final mutations = await _offline.mutations();
+        for (final mutation
+            in mutations.where((item) => item.state == 'pending')) {
+          try {
+            final body = await _rewriteIds(mutation.body);
+            final path = await _rewritePath(mutation.path);
+            final result = await _send(mutation.method, path,
+                body: body, idempotencyKey: mutation.key);
+            reachable = true;
+            if (mutation.localId != null &&
+                result is Map<String, dynamic> &&
+                result['id'] is int) {
+              await _offline.mapLocalId(
+                  mutation.localId!, result['id']! as int);
+            }
             await _offline.removeMutation(mutation.id);
-            continue;
+            dataChanged = true;
+          } on FleetApiException catch (error) {
+            reachable = true;
+            _syncError = error.message;
+            if (error.statusCode == 401) {
+              _sessionExpired = true;
+              break;
+            }
+            if (error.statusCode == 404 && mutation.method == 'DELETE') {
+              await _offline.removeMutation(mutation.id);
+              continue;
+            }
+            if (error.statusCode == 403 ||
+                (error.statusCode != null && error.statusCode! >= 500)) {
+              break;
+            }
+            await _offline.markConflict(mutation.id, error.message);
+            break;
+          } on http.ClientException {
+            reachable = false;
+            _syncError =
+                'The server could not be reached. Changes remain queued.';
+            break;
+          } on TimeoutException {
+            reachable = false;
+            _syncError = 'The server timed out. Changes remain queued.';
+            break;
           }
-          await _offline.markConflict(mutation.id, error.message);
-          break;
-        } on SocketException {
-          reachable = false;
-          break;
-        } on TimeoutException {
-          reachable = false;
-          break;
         }
       }
-    } catch (_) {
+    } on http.ClientException {
       reachable = false;
+      _syncError = 'The server could not be reached. Changes remain queued.';
+    } on TimeoutException {
+      reachable = false;
+      _syncError = 'The server timed out. Changes remain queued.';
+    } on FormatException catch (error) {
+      reachable = true;
+      _syncError = error.message;
     } finally {
       _online = reachable;
       _pending = await _offline.pendingCount();
@@ -128,7 +249,9 @@ class FleetApi extends ChangeNotifier {
   }
 
   String _mutationKey() =>
-      '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+      // Keep the upper bound below 2^31: bit shifts by 32 wrap to zero on
+      // Flutter web's JavaScript runtime, and Random.nextInt(0) throws.
+      '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x7fffffff)}';
 
   Future<List<QueuedMutation>> queuedConflicts() => _offline.conflicts();
 
@@ -436,19 +559,38 @@ class FleetApi extends ChangeNotifier {
   }) async {
     final uri = _baseUri.resolve(path).replace(queryParameters: query);
     final idempotencyKey = _mutationKey();
+    if (_forcedOffline) {
+      return _handleOfflineRequest(method, uri, body, idempotencyKey);
+    }
     try {
       final result = await _send(method, uri.toString(),
           body: body == null ? null : Map<String, dynamic>.from(body as Map),
           idempotencyKey: idempotencyKey);
       _online = true;
+      _sessionExpired = false;
+      _syncError = null;
       if (method == 'GET') await _offline.saveResponse(uri.toString(), result);
       _pending = await _offline.pendingCount();
       if (method != 'GET') _dataRevision++;
       notifyListeners();
       return result;
-    } on FleetApiException {
+    } on FleetApiException catch (error) {
+      _online = true;
+      if (error.statusCode == 401) {
+        _sessionExpired = true;
+        if (method == 'GET') {
+          final cached = await _offline.cachedResponse(uri.toString());
+          if (cached != null) {
+            notifyListeners();
+            return _offline.overlay(uri.path, cached);
+          }
+        } else {
+          return _queueMutation(method, uri, body, idempotencyKey);
+        }
+      }
+      notifyListeners();
       rethrow;
-    } on SocketException {
+    } on http.ClientException {
       _online = false;
       if (method == 'GET') {
         final cached = await _offline.cachedResponse(uri.toString());
@@ -456,23 +598,11 @@ class FleetApi extends ChangeNotifier {
           notifyListeners();
           return _offline.overlay(uri.path, cached);
         }
+        throw const FleetApiException(
+            'You are offline and no saved copy is available yet.');
       }
       if (method != 'GET') {
-        final payload = body == null
-            ? <String, dynamic>{}
-            : Map<String, dynamic>.from(body as Map);
-        final localId =
-            method == 'POST' ? -DateTime.now().microsecondsSinceEpoch : null;
-        final queueId = await _offline.enqueue(
-            key: idempotencyKey,
-            method: method,
-            path: uri.path,
-            body: payload,
-            localId: localId);
-        _pending = await _offline.pendingCount();
-        _dataRevision++;
-        notifyListeners();
-        return _queuedResponse(method, uri.path, payload, localId ?? -queueId);
+        return _queueMutation(method, uri, body, idempotencyKey);
       }
       throw const FleetApiException(
           'You are offline and no saved copy is available yet.');
@@ -484,47 +614,109 @@ class FleetApi extends ChangeNotifier {
           notifyListeners();
           return _offline.overlay(uri.path, cached);
         }
+        throw const FleetApiException(
+            'The server is taking too long to respond. Try again shortly.');
       }
       if (method != 'GET') {
-        final payload = body == null
-            ? <String, dynamic>{}
-            : Map<String, dynamic>.from(body as Map);
-        final localId =
-            method == 'POST' ? -DateTime.now().microsecondsSinceEpoch : null;
-        final queueId = await _offline.enqueue(
-            key: idempotencyKey,
-            method: method,
-            path: uri.path,
-            body: payload,
-            localId: localId);
-        _pending = await _offline.pendingCount();
-        _dataRevision++;
-        notifyListeners();
-        return _queuedResponse(method, uri.path, payload, localId ?? -queueId);
+        return _queueMutation(method, uri, body, idempotencyKey);
       }
-      throw const FleetApiException(
-          'The server is taking too long to respond. Try again shortly.');
+      rethrow;
     }
+  }
+
+  Future<Object?> _queueMutation(
+    String method,
+    Uri uri,
+    Object? body,
+    String idempotencyKey,
+  ) async {
+    final payload = body == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(body as Map);
+    final localId =
+        method == 'POST' ? -DateTime.now().microsecondsSinceEpoch : null;
+    Map<String, dynamic>? existing;
+    if (method == 'PATCH' || method == 'PUT') {
+      final id = _recordId(uri.path);
+      if (id != null) {
+        final collectionPath = '/${uri.pathSegments.take(3).join('/')}';
+        existing = await _offline.cachedEntity(collectionPath, id);
+        if (existing == null && id < 0) {
+          for (final mutation in await _offline.mutations()) {
+            if (mutation.localId == id && mutation.method == 'POST') {
+              existing = mutation.body;
+              break;
+            }
+          }
+        }
+        if (existing == null) {
+          throw const FleetApiException(
+              'Load this record once while online before editing it offline.');
+        }
+      }
+    }
+    final queueId = await _offline.enqueue(
+      key: idempotencyKey,
+      method: method,
+      path: uri.path,
+      body: payload,
+      localId: localId,
+    );
+    _pending = await _offline.pendingCount();
+    _dataRevision++;
+    notifyListeners();
+    return _queuedResponse(
+        method, uri.path, payload, localId ?? -queueId, existing);
+  }
+
+  Future<Object?> _handleOfflineRequest(
+    String method,
+    Uri uri,
+    Object? body,
+    String idempotencyKey,
+  ) async {
+    _online = false;
+    if (method == 'GET') {
+      final cached = await _offline.cachedResponse(uri.toString());
+      if (cached == null) {
+        throw const FleetApiException(
+            'This information has not been saved for offline use yet.');
+      }
+      notifyListeners();
+      return _offline.overlay(uri.path, cached);
+    }
+    return _queueMutation(method, uri, body, idempotencyKey);
+  }
+
+  Future<void> setWorkOffline(bool value) async {
+    _forcedOffline = value;
+    _online = !value;
+    notifyListeners();
+    if (!value) await syncPending(retryConflicts: true);
   }
 
   Future<Object?> _send(String method, String url,
       {Object? body, String? idempotencyKey}) async {
-    final client = _clientFactory()
-      ..connectionTimeout = const Duration(seconds: 8);
+    final client = _httpClient ?? http.Client();
     try {
-      final request = await client.openUrl(method, Uri.parse(url));
+      final request = http.Request(method, Uri.parse(url));
       if (idempotencyKey != null) {
-        request.headers.set('X-Idempotency-Key', idempotencyKey);
+        request.headers['X-Idempotency-Key'] = idempotencyKey;
+      }
+      if (_accessToken != null) {
+        request.headers['Authorization'] = 'Bearer $_accessToken';
       }
       if (body != null) {
-        request.headers.contentType = ContentType.json;
-        request.write(jsonEncode(body));
+        request.headers['Content-Type'] = 'application/json';
+        request.body = jsonEncode(body);
       }
-      final response =
-          await request.close().timeout(const Duration(seconds: 12));
-      final responseBody = await response.transform(utf8.decoder).join();
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        var message = switch (response.statusCode) {
+      final streamed =
+          await client.send(request).timeout(const Duration(seconds: 12));
+      final responseBody = await streamed.stream
+          .bytesToString()
+          .timeout(const Duration(seconds: 12));
+      if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+        var message = switch (streamed.statusCode) {
           401 || 403 => 'You do not have permission to do that.',
           404 => 'That record could not be found. Refresh and try again.',
           409 =>
@@ -533,7 +725,7 @@ class FleetApi extends ChangeNotifier {
           >= 500 =>
             'The server could not complete the request. It will be retried when online.',
           _ =>
-            'The request could not be completed (HTTP ${response.statusCode}).',
+            'The request could not be completed (HTTP ${streamed.statusCode}).',
         };
         if (responseBody.isNotEmpty) {
           try {
@@ -546,22 +738,29 @@ class FleetApi extends ChangeNotifier {
             // Keep the status-specific message for non-JSON error responses.
           }
         }
-        throw FleetApiException(message, statusCode: response.statusCode);
+        throw FleetApiException(message, statusCode: streamed.statusCode);
       }
-      if (response.statusCode == HttpStatus.noContent || responseBody.isEmpty) {
+      if (streamed.statusCode == 204 || responseBody.isEmpty) {
         return null;
       }
       return jsonDecode(responseBody);
     } finally {
-      client.close(force: true);
+      if (_httpClient == null) client.close();
     }
   }
 
   Object? _queuedResponse(
-      String method, String path, Map<String, dynamic> body, int localId) {
+    String method,
+    String path,
+    Map<String, dynamic> body,
+    int localId, [
+    Map<String, dynamic>? existing,
+  ]) {
     if (method == 'DELETE') {
       return null;
     }
+    final merged = {...?existing, ...body};
+    final resourceId = _recordId(path);
     if (path == '/api/v1/payments') {
       return {
         'id': localId,
@@ -577,46 +776,74 @@ class FleetApi extends ChangeNotifier {
       return {'deleted_ids': body['ids'], 'dismissed_ids': []};
     }
     if (path.startsWith('/api/v1/drivers/') &&
-        body.containsKey('effective_date')) {
+        (body.containsKey('effective_date') ||
+            body.containsKey('first_due_date'))) {
       return {
-        ...body,
-        'id': int.tryParse(path.split('/').last) ?? localId,
-        'first_due_date': body['effective_date'],
-        'vehicle_registration': null,
-        'is_active': true,
+        ...merged,
+        'id': resourceId ?? localId,
+        'first_due_date': body['effective_date'] ??
+            body['first_due_date'] ??
+            existing?['first_due_date'],
+        'vehicle_registration': existing?['vehicle_registration'],
+        'is_active': existing?['is_active'] ?? true,
       };
     }
     if (path == '/api/v1/expenses') {
       return {
-        ...body,
+        ...merged,
         'id': localId,
-        'vehicle_registration': 'Pending sync',
-        'driver_name': null,
-        'maintenance_id': null,
+        'vehicle_registration':
+            existing?['vehicle_registration'] ?? 'Pending sync',
+        'driver_name': existing?['driver_name'],
+        'maintenance_id': existing?['maintenance_id'],
       };
     }
-    if (path == '/api/v1/maintenance') {
+    if (path.startsWith('/api/v1/maintenance')) {
       return {
-        ...body,
-        'id': localId,
-        'vehicle_registration': 'Pending sync',
-        'status': body['status'] ?? 'scheduled',
+        ...merged,
+        'id': resourceId ?? localId,
+        'vehicle_registration':
+            existing?['vehicle_registration'] ?? 'Pending sync',
+        'status': body['status'] ?? existing?['status'] ?? 'scheduled',
       };
     }
     if (path == '/api/v1/documents') {
       return {
-        ...body,
+        ...merged,
         'id': localId,
-        'vehicle_registration': 'Pending sync',
+        'vehicle_registration':
+            existing?['vehicle_registration'] ?? 'Pending sync',
+      };
+    }
+    if (path == '/api/v1/vehicles') {
+      return {...merged, 'id': localId};
+    }
+    if (path.startsWith('/api/v1/vehicles/')) {
+      return {...merged, 'id': resourceId ?? localId};
+    }
+    if (path == '/api/v1/reminders') {
+      return {
+        ...merged,
+        'id': localId,
+        'is_read': false,
+        'status': body['status'] ?? 'upcoming',
       };
     }
     return {
-      ...body,
-      'id': int.tryParse(path.split('/').last) ?? localId,
-      'is_active': true,
-      'is_read': false,
-      'status': body['status'] ?? 'upcoming',
+      ...merged,
+      'id': resourceId ?? localId,
+      'is_active': existing?['is_active'] ?? true,
+      'is_read': existing?['is_read'] ?? false,
     };
+  }
+
+  int? _recordId(String path) {
+    final segments = path.split('/').where((part) => part.isNotEmpty).toList();
+    for (final segment in segments.skip(3)) {
+      final id = int.tryParse(segment);
+      if (id != null) return id;
+    }
+    return null;
   }
 }
 
@@ -667,7 +894,15 @@ class Vehicle {
     this.vehicleType,
     this.purchaseDate,
     this.licenseExpiry,
+    this.insuranceExpiry,
     this.notes,
+    this.vin,
+    this.chassisNumber,
+    this.colour,
+    this.checklist = const {},
+    this.fuelType,
+    this.weeklyRentAmount,
+    this.photoData,
   });
 
   final int id;
@@ -680,7 +915,15 @@ class Vehicle {
   final String? vehicleType;
   final DateTime? purchaseDate;
   final DateTime? licenseExpiry;
+  final DateTime? insuranceExpiry;
   final String? notes;
+  final String? vin;
+  final String? chassisNumber;
+  final String? colour;
+  final Map<String, bool> checklist;
+  final String? fuelType;
+  final double? weeklyRentAmount;
+  final String? photoData;
 
   factory Vehicle.fromJson(Map<String, dynamic> json) {
     if (json['id'] is! int ||
@@ -708,7 +951,21 @@ class Vehicle {
       licenseExpiry: json['license_expiry'] == null
           ? null
           : DateTime.parse(json['license_expiry'] as String),
+      insuranceExpiry: json['insurance_expiry'] == null
+          ? null
+          : DateTime.parse(json['insurance_expiry'] as String),
       notes: json['notes'] as String?,
+      vin: json['vin'] as String?,
+      chassisNumber: json['chassis_number'] as String?,
+      colour: json['colour'] as String?,
+      checklist: (json['checklist'] as Map<String, dynamic>?)
+              ?.map((key, value) => MapEntry(key, value == true)) ??
+          const {},
+      fuelType: json['fuel_type'] as String?,
+      weeklyRentAmount: json['weekly_rent_amount'] == null
+          ? null
+          : _parseAmount(json['weekly_rent_amount']),
+      photoData: json['photo_data'] as String?,
     );
   }
 }
@@ -724,7 +981,15 @@ class VehicleDraft {
     this.vehicleType,
     this.purchaseDate,
     this.licenseExpiry,
+    this.insuranceExpiry,
     this.notes,
+    this.vin,
+    this.chassisNumber,
+    this.colour,
+    this.checklist = const {},
+    this.fuelType,
+    this.weeklyRentAmount,
+    this.photoData,
   });
 
   final String registration;
@@ -736,7 +1001,15 @@ class VehicleDraft {
   final String? vehicleType;
   final DateTime? purchaseDate;
   final DateTime? licenseExpiry;
+  final DateTime? insuranceExpiry;
   final String? notes;
+  final String? vin;
+  final String? chassisNumber;
+  final String? colour;
+  final Map<String, bool> checklist;
+  final String? fuelType;
+  final double? weeklyRentAmount;
+  final String? photoData;
 
   Map<String, Object?> toJson() => {
         'registration': registration,
@@ -749,7 +1022,16 @@ class VehicleDraft {
         'purchase_date': purchaseDate == null ? null : _dateOnly(purchaseDate!),
         'license_expiry':
             licenseExpiry == null ? null : _dateOnly(licenseExpiry!),
+        'insurance_expiry':
+            insuranceExpiry == null ? null : _dateOnly(insuranceExpiry!),
         'notes': notes,
+        'vin': vin,
+        'chassis_number': chassisNumber,
+        'colour': colour,
+        'checklist': checklist,
+        'fuel_type': fuelType,
+        'weekly_rent_amount': weeklyRentAmount?.toStringAsFixed(2),
+        'photo_data': photoData,
       };
 }
 
@@ -771,8 +1053,18 @@ class Driver {
     required this.paymentFrequency,
     required this.firstDueDate,
     this.identificationNumber,
+    this.photoData,
+    this.qualifications,
+    this.nextOfKinName,
+    this.nextOfKinPhone,
+    this.nextOfKinIdNumber,
+    this.idDocumentData,
+    this.licenseDocumentData,
     this.agreementEndDate,
     this.isActive = true,
+    this.licenseExpiry,
+    this.dutyStatus = 'on_duty',
+    this.joinedDate,
   });
 
   final int id;
@@ -784,8 +1076,18 @@ class Driver {
   final PaymentFrequency paymentFrequency;
   final DateTime firstDueDate;
   final String? identificationNumber;
+  final String? photoData;
+  final String? qualifications;
+  final String? nextOfKinName;
+  final String? nextOfKinPhone;
+  final String? nextOfKinIdNumber;
+  final String? idDocumentData;
+  final String? licenseDocumentData;
   final DateTime? agreementEndDate;
   final bool isActive;
+  final DateTime? licenseExpiry;
+  final String dutyStatus;
+  final DateTime? joinedDate;
 
   factory Driver.fromJson(Map<String, dynamic> json) {
     final frequency = switch (json['payment_frequency']) {
@@ -814,10 +1116,24 @@ class Driver {
       paymentFrequency: frequency,
       firstDueDate: DateTime.parse(json['first_due_date']! as String),
       identificationNumber: json['identification_number'] as String?,
+      photoData: json['photo_data'] as String?,
+      qualifications: json['qualifications'] as String?,
+      nextOfKinName: json['next_of_kin_name'] as String?,
+      nextOfKinPhone: json['next_of_kin_phone'] as String?,
+      nextOfKinIdNumber: json['next_of_kin_id_number'] as String?,
+      idDocumentData: json['id_document_data'] as String?,
+      licenseDocumentData: json['license_document_data'] as String?,
       agreementEndDate: json['agreement_end_date'] == null
           ? null
           : DateTime.parse(json['agreement_end_date'] as String),
       isActive: json['is_active'] as bool? ?? true,
+      licenseExpiry: json['license_expiry'] == null
+          ? null
+          : DateTime.parse(json['license_expiry'] as String),
+      dutyStatus: json['duty_status'] as String? ?? 'on_duty',
+      joinedDate: json['joined_date'] == null
+          ? null
+          : DateTime.parse(json['joined_date'] as String),
     );
   }
 }
@@ -831,7 +1147,17 @@ class DriverDraft {
     required this.paymentFrequency,
     required this.firstDueDate,
     this.identificationNumber,
+    this.photoData,
+    this.qualifications,
+    this.nextOfKinName,
+    this.nextOfKinPhone,
+    this.nextOfKinIdNumber,
+    this.idDocumentData,
+    this.licenseDocumentData,
     this.agreementEndDate,
+    this.licenseExpiry,
+    this.dutyStatus = 'on_duty',
+    this.joinedDate,
   });
 
   final String name;
@@ -841,7 +1167,17 @@ class DriverDraft {
   final PaymentFrequency paymentFrequency;
   final DateTime firstDueDate;
   final String? identificationNumber;
+  final String? photoData;
+  final String? qualifications;
+  final String? nextOfKinName;
+  final String? nextOfKinPhone;
+  final String? nextOfKinIdNumber;
+  final String? idDocumentData;
+  final String? licenseDocumentData;
   final DateTime? agreementEndDate;
+  final DateTime? licenseExpiry;
+  final String dutyStatus;
+  final DateTime? joinedDate;
 
   Map<String, Object?> toJson() => {
         'name': name,
@@ -851,8 +1187,19 @@ class DriverDraft {
         'payment_frequency': paymentFrequency.name,
         'first_due_date': _dateOnly(firstDueDate),
         'identification_number': identificationNumber,
+        'photo_data': photoData,
+        'qualifications': qualifications,
+        'next_of_kin_name': nextOfKinName,
+        'next_of_kin_phone': nextOfKinPhone,
+        'next_of_kin_id_number': nextOfKinIdNumber,
+        'id_document_data': idDocumentData,
+        'license_document_data': licenseDocumentData,
         'agreement_end_date':
             agreementEndDate == null ? null : _dateOnly(agreementEndDate!),
+        'license_expiry':
+            licenseExpiry == null ? null : _dateOnly(licenseExpiry!),
+        'duty_status': dutyStatus,
+        'joined_date': joinedDate == null ? null : _dateOnly(joinedDate!),
       };
 }
 
@@ -866,6 +1213,16 @@ class DriverEditDraft {
     required this.paymentFrequency,
     required this.effectiveDate,
     this.agreementEndDate,
+    this.photoData,
+    this.qualifications,
+    this.nextOfKinName,
+    this.nextOfKinPhone,
+    this.nextOfKinIdNumber,
+    this.idDocumentData,
+    this.licenseDocumentData,
+    this.licenseExpiry,
+    this.dutyStatus = 'on_duty',
+    this.joinedDate,
   });
 
   final String name;
@@ -876,6 +1233,16 @@ class DriverEditDraft {
   final PaymentFrequency paymentFrequency;
   final DateTime effectiveDate;
   final DateTime? agreementEndDate;
+  final String? photoData;
+  final String? qualifications;
+  final String? nextOfKinName;
+  final String? nextOfKinPhone;
+  final String? nextOfKinIdNumber;
+  final String? idDocumentData;
+  final String? licenseDocumentData;
+  final DateTime? licenseExpiry;
+  final String dutyStatus;
+  final DateTime? joinedDate;
 
   Map<String, Object?> toJson() => {
         'name': name,
@@ -887,6 +1254,17 @@ class DriverEditDraft {
         'effective_date': _dateOnly(effectiveDate),
         'agreement_end_date':
             agreementEndDate == null ? null : _dateOnly(agreementEndDate!),
+        'photo_data': photoData,
+        'qualifications': qualifications,
+        'next_of_kin_name': nextOfKinName,
+        'next_of_kin_phone': nextOfKinPhone,
+        'next_of_kin_id_number': nextOfKinIdNumber,
+        'id_document_data': idDocumentData,
+        'license_document_data': licenseDocumentData,
+        'license_expiry':
+            licenseExpiry == null ? null : _dateOnly(licenseExpiry!),
+        'duty_status': dutyStatus,
+        'joined_date': joinedDate == null ? null : _dateOnly(joinedDate!),
       };
 }
 

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -26,6 +27,7 @@ class ReminderNotificationService {
   }
 
   Future<void> _initialize() async {
+    if (kIsWeb) return;
     tz_data.initializeTimeZones();
     final timezone = await FlutterTimezone.getLocalTimezone();
     tz.setLocalLocation(tz.getLocation(timezone.identifier));
@@ -44,6 +46,7 @@ class ReminderNotificationService {
   }
 
   Future<bool> wasLaunchedFromNotification() async {
+    if (kIsWeb) return false;
     final details = await _plugin.getNotificationAppLaunchDetails();
     return details?.didNotificationLaunchApp ?? false;
   }
@@ -54,6 +57,7 @@ class ReminderNotificationService {
   }
 
   Future<bool> setEnabled(bool enabled, FleetApi api) async {
+    if (kIsWeb) return false;
     await (_initialization ??= _initialize());
     final preferences = await SharedPreferences.getInstance();
     if (!enabled) {
@@ -75,6 +79,7 @@ class ReminderNotificationService {
   }
 
   Future<void> syncIfEnabled(FleetApi api) async {
+    if (kIsWeb) return;
     if (!await isEnabled()) return;
     await (_initialization ??= _initialize());
     final reminders = await api.fetchReminders();

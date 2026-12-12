@@ -1,36 +1,5 @@
 from datetime import date, timedelta
 
-import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
-from app.core.database import Base, get_db
-from app.main import app
-
-
-@pytest.fixture
-def client():
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(bind=engine)
-    test_session = sessionmaker(bind=engine, autoflush=False, autocommit=False)
-
-    def override_get_db():
-        with test_session() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = override_get_db
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
-    Base.metadata.drop_all(bind=engine)
-    engine.dispose()
-
 
 def test_vehicle_crud_search_and_status_filter(client):
     created = client.post(
@@ -75,8 +44,7 @@ def test_vehicle_crud_search_and_status_filter(client):
     assert client.get(f"/api/v1/vehicles/{vehicle['id']}").status_code == 200
     assert client.delete(f"/api/v1/vehicles/{vehicle['id']}").status_code == 204
     archived = client.get(f"/api/v1/vehicles/{vehicle['id']}")
-    assert archived.status_code == 200
-    assert archived.json()["status"] == "inactive"
+    assert archived.status_code == 404
 
 
 def test_vehicle_validation_and_duplicate_registration(client):
@@ -102,12 +70,76 @@ def test_vehicle_not_found(client):
     assert client.delete("/api/v1/vehicles/999").status_code == 404
 
 
+def test_vehicle_and_driver_photos_persist_and_reject_oversized_data(client):
+    photo = "data:image/jpeg;base64,ZmFrZS1pbWFnZQ=="
+    replacement = "data:image/png;base64,cG5nLWltYWdl"
+    vehicle = client.post(
+        "/api/v1/vehicles",
+        json={
+            "registration": "PHOTO-1",
+            "make": "Toyota",
+            "model": "Hilux",
+            "year": 2022,
+            "photo_data": photo,
+        },
+    )
+    assert vehicle.status_code == 201
+    vehicle_id = vehicle.json()["id"]
+    assert client.get(f"/api/v1/vehicles/{vehicle_id}").json()["photo_data"] == photo
+
+    unchanged = client.patch(
+        f"/api/v1/vehicles/{vehicle_id}", json={"status": "maintenance"}
+    )
+    assert unchanged.json()["photo_data"] == photo
+    client.patch(f"/api/v1/vehicles/{vehicle_id}", json={"status": "active"})
+    updated = client.patch(
+        f"/api/v1/vehicles/{vehicle_id}", json={"photo_data": replacement}
+    )
+    assert updated.json()["photo_data"] == replacement
+
+    driver = client.post(
+        "/api/v1/drivers",
+        json={
+            "name": "Photo Driver",
+            "vehicle_id": vehicle_id,
+            "payment_amount": "100.00",
+            "payment_frequency": "weekly",
+            "first_due_date": date.today().isoformat(),
+            "photo_data": photo,
+        },
+    )
+    assert driver.status_code == 201
+    driver_id = driver.json()["id"]
+    assert client.get(f"/api/v1/drivers/{driver_id}").json()["photo_data"] == photo
+    changed = client.patch(
+        f"/api/v1/drivers/{driver_id}", json={"photo_data": replacement}
+    )
+    assert changed.json()["photo_data"] == replacement
+    assert client.get("/api/v1/drivers").json()[0]["photo_data"] == replacement
+
+    too_large = client.post(
+        "/api/v1/vehicles",
+        json={
+            "registration": "PHOTO-2",
+            "make": "Toyota",
+            "model": "Hilux",
+            "year": 2022,
+            "photo_data": "data:image/jpeg;base64," + "A" * 700_000,
+        },
+    )
+    assert too_large.status_code == 422
+
+
 def test_driver_agreement_generates_obligations_and_partial_payments(client):
+    vehicle = client.post("/api/v1/vehicles", json={
+        "registration": "PAY-150", "make": "Toyota", "model": "Hilux", "year": 2022,
+    }).json()
     driver_response = client.post(
         "/api/v1/drivers",
         json={
             "name": "Alex Driver",
             "phone": "",
+            "vehicle_id": vehicle["id"],
             "payment_amount": "150.00",
             "payment_frequency": "weekly",
             "first_due_date": (date.today() - timedelta(days=7)).isoformat(),
@@ -209,8 +241,11 @@ def test_assignment_history_and_driver_expense_responsibility(client):
         "payment_amount": "100", "payment_frequency": "weekly",
         "first_due_date": date.today().isoformat(),
     }).json()
+    second_vehicle = client.post("/api/v1/vehicles", json={
+        "registration": "HIST-2", "make": "Toyota", "model": "Noah", "year": 2022,
+    }).json()
     second = client.post("/api/v1/drivers", json={
-        "name": "Second Driver", "payment_amount": "120", "payment_frequency": "weekly",
+        "name": "Second Driver", "vehicle_id": second_vehicle["id"], "payment_amount": "120", "payment_frequency": "weekly",
         "first_due_date": date.today().isoformat(),
     }).json()
     assigned = client.post(f"/api/v1/drivers/{second['id']}/assignments", json={

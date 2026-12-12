@@ -1,0 +1,12 @@
+{
+  "name": "MxM Management",
+  "short_name": "MxM",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#171a12",
+  "theme_color": "#9dbb2e",
+  "description": "MxM Management fleet operations",
+  "orientation": "portrait-primary",
+  "prefer_related_applications": false,
+  "icons": []
+}

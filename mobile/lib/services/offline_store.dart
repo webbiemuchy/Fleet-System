@@ -3,29 +3,9 @@ import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
-class QueuedMutation {
-  const QueuedMutation({
-    required this.id,
-    required this.key,
-    required this.method,
-    required this.path,
-    required this.body,
-    required this.localId,
-    required this.state,
-    this.error,
-  });
+import 'offline_store_contract.dart';
 
-  final int id;
-  final String key;
-  final String method;
-  final String path;
-  final Map<String, dynamic> body;
-  final int? localId;
-  final String state;
-  final String? error;
-}
-
-class FleetOfflineStore {
+class FleetOfflineStore implements FleetOfflineStoreContract {
   FleetOfflineStore._();
 
   static final FleetOfflineStore instance = FleetOfflineStore._();
@@ -49,6 +29,7 @@ class FleetOfflineStore {
     return _database!;
   }
 
+  @override
   Future<void> saveResponse(String key, Object? value) async {
     final db = await database;
     await db.insert(
@@ -61,6 +42,7 @@ class FleetOfflineStore {
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  @override
   Future<Object?> cachedResponse(String key) async {
     final db = await database;
     final rows = await db.query('response_cache',
@@ -69,6 +51,29 @@ class FleetOfflineStore {
     return jsonDecode(rows.single['payload']! as String);
   }
 
+  @override
+  Future<Map<String, dynamic>?> cachedEntity(
+      String collectionPath, int id) async {
+    final db = await database;
+    final rows = await db.query('response_cache');
+    for (final row in rows) {
+      final key = Uri.tryParse(row['cache_key']! as String);
+      if (key?.path != collectionPath) continue;
+      final payload = jsonDecode(row['payload']! as String);
+      if (payload is List) {
+        for (final item in payload) {
+          if (item is Map && item['id'] == id) {
+            return Map<String, dynamic>.from(item);
+          }
+        }
+      } else if (payload is Map && payload['id'] == id) {
+        return Map<String, dynamic>.from(payload);
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<int> enqueue(
       {required String key,
       required String method,
@@ -90,6 +95,7 @@ class FleetOfflineStore {
         conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
+  @override
   Future<List<QueuedMutation>> mutations() async {
     final db = await database;
     final rows = await db.query('mutation_queue', orderBy: 'id');
@@ -108,14 +114,17 @@ class FleetOfflineStore {
         .toList();
   }
 
+  @override
   Future<List<QueuedMutation>> conflicts() async =>
       (await mutations()).where((item) => item.state == 'conflict').toList();
 
+  @override
   Future<void> discardConflicts() async {
     final db = await database;
     await db.delete('mutation_queue', where: "state = 'conflict'");
   }
 
+  @override
   Future<int> pendingCount() async {
     final db = await database;
     return Sqflite.firstIntValue(await db.rawQuery(
@@ -123,23 +132,27 @@ class FleetOfflineStore {
         0;
   }
 
+  @override
   Future<void> markConflict(int id, String message) async {
     final db = await database;
     await db.update('mutation_queue', {'state': 'conflict', 'error': message},
         where: 'id = ?', whereArgs: [id]);
   }
 
+  @override
   Future<void> removeMutation(int id) async {
     final db = await database;
     await db.delete('mutation_queue', where: 'id = ?', whereArgs: [id]);
   }
 
+  @override
   Future<void> mapLocalId(int localId, int remoteId) async {
     final db = await database;
     await db.insert('id_map', {'local_id': localId, 'remote_id': remoteId},
         conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  @override
   Future<int?> remoteId(int localId) async {
     final db = await database;
     final rows = await db.query('id_map',
@@ -147,6 +160,7 @@ class FleetOfflineStore {
     return rows.isEmpty ? null : rows.single['remote_id'] as int?;
   }
 
+  @override
   Future<String?> cachedVehicleRegistration(int id) async {
     final db = await database;
     final rows = await db.query('response_cache',
@@ -164,12 +178,14 @@ class FleetOfflineStore {
     return null;
   }
 
+  @override
   Future<void> retryConflicts() async {
     final db = await database;
     await db.update('mutation_queue', {'state': 'pending', 'error': null},
         where: "state = 'conflict'");
   }
 
+  @override
   Future<Object?> overlay(String collectionPath, Object? cached) async {
     if (cached is! List) return cached;
     final result =
@@ -196,12 +212,15 @@ class FleetOfflineStore {
         }
       }
       if (mutation.method == 'POST' && mutationPath == path) {
-        result.add({
+        final item = {
           ...mutation.body,
           'id': mutation.localId ?? -mutation.id,
-          'is_read': false,
-          'status': 'upcoming'
-        });
+        };
+        if (path == '/api/v1/reminders') {
+          item['is_read'] = false;
+          item['status'] ??= 'upcoming';
+        }
+        result.add(item);
       } else if (mutation.method == 'POST' &&
           path == '/api/v1/drivers' &&
           segments.length == 5 &&
@@ -231,7 +250,7 @@ class FleetOfflineStore {
       } else if ((mutation.method == 'PATCH' || mutation.method == 'PUT') &&
           segments.length > 1 &&
           mutationPath.startsWith('$path/')) {
-        final id = int.tryParse(segments.last);
+        final id = _recordId(mutationPath);
         if (id != null) {
           final index = result.indexWhere((item) => item['id'] == id);
           if (index >= 0) {
@@ -245,10 +264,20 @@ class FleetOfflineStore {
       } else if (mutation.method == 'DELETE' &&
           segments.length > 1 &&
           mutationPath.startsWith('$path/')) {
-        final id = int.tryParse(segments.last);
+        final id = _recordId(mutationPath);
         if (id != null) result.removeWhere((item) => item['id'] == id);
       }
     }
+
     return result;
   }
+}
+
+int? _recordId(String path) {
+  final segments = path.split('/').where((part) => part.isNotEmpty).toList();
+  for (final segment in segments.skip(3)) {
+    final id = int.tryParse(segment);
+    if (id != null) return id;
+  }
+  return null;
 }

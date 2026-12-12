@@ -4,10 +4,25 @@ MxM is an Android fleet-management app built with Flutter and a FastAPI backend.
 
 Vehicle and driver records are managed in the Android app. Driver agreements schedule weekly or monthly payment obligations. Owners record payments they have already received directly from drivers, including partial payments and notes.
 
-MxM stores data in the backend API and PostgreSQL; it does not use sample records as a fallback. The dashboard and app navigation follow the MxM dark navy and gold design. The app includes vehicles, drivers and assignments, payments, expenses, maintenance, document metadata, reminders and vehicle performance reports. Agreements can be weekly or monthly. Payments are recorded manually after the owner has received them; MxM does not collect, transfer or process money.
+MxM stores data in the backend API and PostgreSQL; it does not use sample records as a fallback. The Flutter app follows the MxM Management mobile operations design, with a responsive phone frame on wide screens, sign-in, fleet and driver profiles, dashboard, finance, service, reports, alerts, settings, offline queueing and driver/vehicle photos. The app includes vehicles, drivers and assignments, payments, expenses, maintenance, document metadata, reminders and vehicle performance reports. Agreements can be weekly or monthly. Payments are recorded manually after the owner has received them; MxM does not collect, transfer or process money.
 
 Vehicle documents currently store metadata and an optional file reference. The app does not upload document files.
 The previous React client is no longer included in the Docker deployment.
+
+## Photo and offline data storage
+
+Vehicle and driver profile photos are resized JPEG data URIs stored in the
+PostgreSQL `photo_data` text columns; they are not saved to an upload folder or
+object-storage service. With the local Docker Compose setup, PostgreSQL data
+lives in the `postgres_data` volume. Back up that database/volume to retain
+photos.
+
+The mobile app caches responses and queued changes in its local SQLite
+database. Data already loaded while online can be viewed offline, and
+create/update/delete operations are queued for sync when the API is reachable.
+Queued changes require a valid signed-in session to sync; if the session has
+expired, cached data remains available and the user must sign in again before
+sync resumes. The web target uses browser local storage for its offline cache.
 
 ## Run the backend
 
@@ -43,10 +58,32 @@ inactivity. Check the providers' current limits before deploying.
    flutter build apk --release --dart-define=API_BASE_URL=https://your-api.onrender.com
    ```
 
-This backend currently has no authentication. Anyone who can reach the API can
-read and change its data, so use only disposable test data until authentication
-and authorization are added. Do not put database credentials in the Flutter
-app or in source control.
+The API requires a signed-in account for all business data. Set a unique,
+random `JWT_SECRET` of at least 32 characters in production; Render prompts for
+this secret. Never use the local development fallback in a public deployment.
+The first administrator is created from the backend after the database
+migrations have run:
+
+```powershell
+cd backend
+python -m app.cli create-user admin@example.com "Fleet Administrator" --role admin
+```
+
+The command prompts for a password (at least 12 characters). An administrator
+can provision additional user accounts through `POST /api/v1/auth/users`.
+Do not put database credentials or account passwords in the Flutter app or in
+source control.
+
+The Flutter client includes a web target for review and desktop use. Run it
+locally against the API with:
+
+```powershell
+cd mobile
+flutter run -d chrome --web-port 5000 --dart-define=API_BASE_URL=http://localhost:8000
+```
+
+Set `CORS_ORIGINS` on the API to include the exact web origin when it differs
+from the local defaults.
 
 ## Run the Android app
 
@@ -60,10 +97,10 @@ flutter run
 
 The Android platform files are already included in the project. If Flutter cannot find the Android SDK, install Android Studio and its Android SDK tools, then run `flutter doctor --android-licenses` and `flutter doctor`.
 
-The app defaults to `http://192.168.137.1:8000`, the Windows mobile hotspot address shown by `ipconfig` on this development machine. The backend must be running with Docker Compose, and the phone must be connected to the PC hotspot. For an Android emulator or a different network, provide the appropriate host address:
+The app defaults to `http://192.168.88.34:8000`, the current Wi-Fi address shown by `ipconfig` on this development machine. The backend must be running with Docker Compose, and the phone must be on the same Wi-Fi network as the PC. If the PC's address changes, update it at run time with the computer's current Wi-Fi IPv4 address:
 
 ```powershell
-flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8000
+flutter run --dart-define=API_BASE_URL=http://192.168.88.34:8000
 ```
 
 Use `http://10.0.2.2:8000` for the standard Android emulator, or replace the example with the computer's current LAN IP. Build a release APK with:

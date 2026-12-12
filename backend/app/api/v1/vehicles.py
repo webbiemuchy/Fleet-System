@@ -60,6 +60,8 @@ def list_vehicles(
                 Vehicle.registration.ilike(pattern),
                 Vehicle.make.ilike(pattern),
                 Vehicle.model.ilike(pattern),
+                Vehicle.vin.ilike(pattern),
+                Vehicle.chassis_number.ilike(pattern),
             )
         )
     statement = statement.order_by(Vehicle.registration).offset(offset).limit(limit)

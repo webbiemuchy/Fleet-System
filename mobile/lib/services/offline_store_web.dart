@@ -1,0 +1,212 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'offline_store_contract.dart';
+
+/// Browser implementation of the offline cache and mutation queue.
+/// SharedPreferences uses localStorage on web, so queued changes survive reloads.
+class FleetOfflineStore implements FleetOfflineStoreContract {
+  FleetOfflineStore._();
+  static final FleetOfflineStore instance = FleetOfflineStore._();
+  static const _cacheKey = 'mxm_web_response_cache';
+  static const _queueKey = 'mxm_web_mutation_queue';
+  static const _idMapKey = 'mxm_web_id_map';
+
+  Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+
+  Future<Map<String, dynamic>> _jsonMap(String key) async {
+    final value = (await _prefs).getString(key);
+    if (value == null) return {};
+    return Map<String, dynamic>.from(jsonDecode(value) as Map);
+  }
+
+  Future<void> _writeMap(String key, Map<String, dynamic> value) async =>
+      (await _prefs).setString(key, jsonEncode(value));
+
+  Future<List<Map<String, dynamic>>> _queue() async {
+    final value = (await _prefs).getString(_queueKey);
+    if (value == null) return [];
+    return (jsonDecode(value) as List)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  Future<void> _saveQueue(List<Map<String, dynamic>> queue) async =>
+      (await _prefs).setString(_queueKey, jsonEncode(queue));
+
+  @override
+  Future<void> saveResponse(String key, Object? value) async {
+    final cache = await _jsonMap(_cacheKey);
+    cache[key] = value;
+    await _writeMap(_cacheKey, cache);
+  }
+
+  @override
+  Future<Object?> cachedResponse(String key) async =>
+      (await _jsonMap(_cacheKey))[key];
+
+  @override
+  Future<Map<String, dynamic>?> cachedEntity(
+      String collectionPath, int id) async {
+    final cache = await _jsonMap(_cacheKey);
+    for (final entry in cache.entries) {
+      if (Uri.tryParse(entry.key)?.path != collectionPath) continue;
+      final payload = entry.value;
+      if (payload is List) {
+        for (final item in payload) {
+          if (item is Map && item['id'] == id) {
+            return Map<String, dynamic>.from(item);
+          }
+        }
+      } else if (payload is Map && payload['id'] == id) {
+        return Map<String, dynamic>.from(payload);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<int> enqueue({
+    required String key,
+    required String method,
+    required String path,
+    required Map<String, dynamic> body,
+    int? localId,
+  }) async {
+    final queue = await _queue();
+    final found = queue.where((item) => item['key'] == key).firstOrNull;
+    if (found != null) return found['id'] as int;
+    final prefs = await _prefs;
+    final id = (prefs.getInt('mxm_web_queue_sequence') ?? 0) + 1;
+    await prefs.setInt('mxm_web_queue_sequence', id);
+    queue.add({
+      'id': id,
+      'key': key,
+      'method': method,
+      'path': path,
+      'body': body,
+      'local_id': localId,
+      'state': 'pending',
+      'error': null,
+    });
+    await _saveQueue(queue);
+    return id;
+  }
+
+  @override
+  Future<List<QueuedMutation>> mutations() async => (await _queue())
+      .map((item) => QueuedMutation(
+            id: item['id'] as int,
+            key: item['key'] as String,
+            method: item['method'] as String,
+            path: item['path'] as String,
+            body: Map<String, dynamic>.from(item['body'] as Map),
+            localId: item['local_id'] as int?,
+            state: item['state'] as String,
+            error: item['error'] as String?,
+          ))
+      .toList();
+
+  @override
+  Future<List<QueuedMutation>> conflicts() async =>
+      (await mutations()).where((item) => item.state == 'conflict').toList();
+
+  @override
+  Future<void> discardConflicts() async => _saveQueue(
+      (await _queue()).where((item) => item['state'] != 'conflict').toList());
+
+  @override
+  Future<int> pendingCount() async =>
+      (await _queue()).where((item) => item['state'] != 'synced').length;
+
+  @override
+  Future<void> markConflict(int id, String message) async {
+    final queue = await _queue();
+    for (final item in queue.where((item) => item['id'] == id)) {
+      item['state'] = 'conflict';
+      item['error'] = message;
+    }
+    await _saveQueue(queue);
+  }
+
+  @override
+  Future<void> removeMutation(int id) async =>
+      _saveQueue((await _queue()).where((item) => item['id'] != id).toList());
+
+  @override
+  Future<void> mapLocalId(int localId, int remoteId) async {
+    final ids = await _jsonMap(_idMapKey);
+    ids['$localId'] = remoteId;
+    await _writeMap(_idMapKey, ids);
+  }
+
+  @override
+  Future<int?> remoteId(int localId) async =>
+      (await _jsonMap(_idMapKey))['$localId'] as int?;
+
+  @override
+  Future<String?> cachedVehicleRegistration(int id) async {
+    final cache = await _jsonMap(_cacheKey);
+    for (final payload in cache.values) {
+      if (payload is List) {
+        for (final row in payload) {
+          if (row is Map && row['id'] == id) {
+            return row['registration'] as String?;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<void> retryConflicts() async {
+    final queue = await _queue();
+    for (final item in queue.where((item) => item['state'] == 'conflict')) {
+      item['state'] = 'pending';
+      item['error'] = null;
+    }
+    await _saveQueue(queue);
+  }
+
+  @override
+  Future<Object?> overlay(String collectionPath, Object? cached) async {
+    if (cached is! List) return cached;
+    final result =
+        cached.map((item) => Map<String, dynamic>.from(item as Map)).toList();
+    final path = collectionPath.split('?').first;
+    for (final item in await mutations()) {
+      final segments =
+          item.path.split('/').where((part) => part.isNotEmpty).toList();
+      if (item.method == 'POST' && item.path == path) {
+        result.add({...item.body, 'id': item.localId ?? -item.id});
+      } else if ((item.method == 'PATCH' || item.method == 'PUT') &&
+          segments.length > 1 &&
+          item.path.startsWith('$path/')) {
+        final id = _recordId(item.path);
+        final index = result.indexWhere((row) => row['id'] == id);
+        if (index >= 0) result[index] = {...result[index], ...item.body};
+      } else if (item.method == 'DELETE' &&
+          segments.length > 1 &&
+          item.path.startsWith('$path/')) {
+        final id = _recordId(item.path);
+        if (id != null) result.removeWhere((row) => row['id'] == id);
+      }
+    }
+    return result;
+  }
+}
+
+int? _recordId(String path) {
+  final segments = path.split('/').where((part) => part.isNotEmpty).toList();
+  for (final segment in segments.skip(3)) {
+    final id = int.tryParse(segment);
+    if (id != null) return id;
+  }
+  return null;
+}
+
+extension _FirstOrNull<T> on Iterable<T> {
+  T? get firstOrNull => isEmpty ? null : first;
+}

@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:image/image.dart' as img;
 
 import '../services/fleet_api.dart';
+import '../services/photo_picker.dart';
 
 class DriversPage extends StatefulWidget {
   const DriversPage({required this.api, super.key});
@@ -244,10 +248,20 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
   late final TextEditingController _phoneController;
   late final TextEditingController _amountController;
   late final TextEditingController _idController;
+  late final TextEditingController _qualificationsController;
+  late final TextEditingController _nextOfKinNameController;
+  late final TextEditingController _nextOfKinPhoneController;
+  late final TextEditingController _nextOfKinIdController;
   late int? _vehicleId;
   late PaymentFrequency _frequency;
   late DateTime _firstDueDate;
   DateTime? _agreementEndDate;
+  String? _photoData;
+  String? _idDocumentData;
+  String? _licenseDocumentData;
+  DateTime? _licenseExpiry;
+  DateTime? _joinedDate;
+  String _dutyStatus = 'on_duty';
 
   @override
   void initState() {
@@ -259,10 +273,25 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
         text: driver?.paymentAmount.toStringAsFixed(2) ?? '');
     _idController =
         TextEditingController(text: driver?.identificationNumber ?? '');
+    _qualificationsController =
+        TextEditingController(text: driver?.qualifications ?? '');
+    _nextOfKinNameController =
+        TextEditingController(text: driver?.nextOfKinName ?? '');
+    _nextOfKinPhoneController =
+        TextEditingController(text: driver?.nextOfKinPhone ?? '');
+    _nextOfKinIdController =
+        TextEditingController(text: driver?.nextOfKinIdNumber ?? '');
     _vehicleId = driver?.vehicleId;
     _frequency = driver?.paymentFrequency ?? PaymentFrequency.weekly;
     _firstDueDate = DateUtils.dateOnly(DateTime.now());
     _agreementEndDate = driver?.agreementEndDate;
+    _photoData = driver?.photoData;
+    _idDocumentData = driver?.idDocumentData;
+    _licenseDocumentData = driver?.licenseDocumentData;
+    _licenseExpiry = driver?.licenseExpiry;
+    _joinedDate = driver?.joinedDate ??
+        (driver == null ? DateUtils.dateOnly(DateTime.now()) : null);
+    _dutyStatus = driver?.dutyStatus ?? 'on_duty';
   }
 
   @override
@@ -271,6 +300,10 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
     _phoneController.dispose();
     _amountController.dispose();
     _idController.dispose();
+    _qualificationsController.dispose();
+    _nextOfKinNameController.dispose();
+    _nextOfKinPhoneController.dispose();
+    _nextOfKinIdController.dispose();
     super.dispose();
   }
 
@@ -296,6 +329,48 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
     if (selected != null) setState(() => _firstDueDate = selected);
   }
 
+  Future<void> _choosePhoto() async {
+    try {
+      final bytes = await pickPhotoBytes();
+      if (bytes == null || !mounted) return;
+      setState(() => _photoData = encodeProfilePhoto(bytes, maxDimension: 512));
+    } on FormatException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+    }
+  }
+
+  Future<void> _chooseDocument({required bool identity}) async {
+    try {
+      final bytes = await pickPhotoBytes();
+      if (bytes == null || !mounted) return;
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) throw const FormatException('Unsupported image');
+      final resized = img.copyResize(decoded,
+          width: decoded.width >= decoded.height ? 900 : null,
+          height: decoded.height > decoded.width ? 900 : null);
+      final data =
+          'data:image/jpeg;base64,${base64Encode(img.encodeJpg(resized, quality: 72))}';
+      if (data.length > 700000) {
+        throw const FormatException('Image is too large');
+      }
+      setState(() {
+        if (identity) {
+          _idDocumentData = data;
+        } else {
+          _licenseDocumentData = data;
+        }
+      });
+    } on FormatException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Choose a smaller JPG, PNG or WebP image.')));
+      }
+    }
+  }
+
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     final driver = widget.driver;
@@ -308,11 +383,29 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
         identificationNumber: _idController.text.trim().isEmpty
             ? null
             : _idController.text.trim(),
+        qualifications: _qualificationsController.text.trim().isEmpty
+            ? null
+            : _qualificationsController.text.trim(),
+        nextOfKinName: _nextOfKinNameController.text.trim().isEmpty
+            ? null
+            : _nextOfKinNameController.text.trim(),
+        nextOfKinPhone: _nextOfKinPhoneController.text.trim().isEmpty
+            ? null
+            : _nextOfKinPhoneController.text.trim(),
+        nextOfKinIdNumber: _nextOfKinIdController.text.trim().isEmpty
+            ? null
+            : _nextOfKinIdController.text.trim(),
         vehicleId: _vehicleId!,
         paymentAmount: double.parse(_amountController.text.trim()),
         paymentFrequency: _frequency,
         effectiveDate: _firstDueDate,
         agreementEndDate: _agreementEndDate,
+        photoData: _photoData,
+        licenseExpiry: _licenseExpiry,
+        idDocumentData: _idDocumentData,
+        licenseDocumentData: _licenseDocumentData,
+        dutyStatus: _dutyStatus,
+        joinedDate: _joinedDate,
       ));
       return;
     }
@@ -329,7 +422,25 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
         identificationNumber: _idController.text.trim().isEmpty
             ? null
             : _idController.text.trim(),
+        qualifications: _qualificationsController.text.trim().isEmpty
+            ? null
+            : _qualificationsController.text.trim(),
+        nextOfKinName: _nextOfKinNameController.text.trim().isEmpty
+            ? null
+            : _nextOfKinNameController.text.trim(),
+        nextOfKinPhone: _nextOfKinPhoneController.text.trim().isEmpty
+            ? null
+            : _nextOfKinPhoneController.text.trim(),
+        nextOfKinIdNumber: _nextOfKinIdController.text.trim().isEmpty
+            ? null
+            : _nextOfKinIdController.text.trim(),
         agreementEndDate: _agreementEndDate,
+        photoData: _photoData,
+        licenseExpiry: _licenseExpiry,
+        idDocumentData: _idDocumentData,
+        licenseDocumentData: _licenseDocumentData,
+        dutyStatus: _dutyStatus,
+        joinedDate: _joinedDate,
       ),
     );
   }
@@ -351,6 +462,40 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
           children: [
             Text(widget.driver == null ? 'Add Driver' : 'Edit Driver',
                 style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Center(
+              child: Column(children: [
+                CircleAvatar(
+                  radius: 42,
+                  backgroundImage: _photoData == null
+                      ? null
+                      : MemoryImage(base64Decode(_photoData!.split(',').last)),
+                  child: _photoData == null
+                      ? Text(
+                          _nameController.text.isEmpty
+                              ? '?'
+                              : _nameController.text.characters.first
+                                  .toUpperCase(),
+                          style: Theme.of(context).textTheme.headlineSmall)
+                      : null,
+                ),
+                const SizedBox(height: 8),
+                Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+                  OutlinedButton.icon(
+                    onPressed: _choosePhoto,
+                    icon: const Icon(Icons.add_a_photo_outlined),
+                    label:
+                        Text(_photoData == null ? 'Add photo' : 'Change photo'),
+                  ),
+                  if (_photoData != null)
+                    TextButton.icon(
+                      onPressed: () => setState(() => _photoData = null),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Remove'),
+                    ),
+                ]),
+              ]),
+            ),
             const SizedBox(height: 8),
             TextFormField(
               controller: _nameController,
@@ -376,9 +521,124 @@ class _DriverFormSheetState extends State<DriverFormSheet> {
             TextFormField(
               controller: _idController,
               decoration: const InputDecoration(
-                  labelText: 'Identification number (optional)',
+                  labelText: 'National ID number (optional)',
                   border: OutlineInputBorder()),
             ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _qualificationsController,
+              minLines: 2,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                  labelText: 'Qualifications / endorsements (optional)',
+                  hintText: 'Add licences, certificates or qualifications',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 16),
+            Text('NEXT OF KIN', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _nextOfKinNameController,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                  labelText: 'Full name (optional)',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _nextOfKinPhoneController,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                  labelText: 'Contact number (optional)',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _nextOfKinIdController,
+              decoration: const InputDecoration(
+                  labelText: 'ID number (optional)',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _dutyStatus,
+              decoration: const InputDecoration(
+                  labelText: 'Duty status', border: OutlineInputBorder()),
+              items: const [
+                DropdownMenuItem(value: 'on_duty', child: Text('On duty')),
+                DropdownMenuItem(value: 'off_duty', child: Text('Off duty')),
+                DropdownMenuItem(value: 'on_leave', child: Text('On leave'))
+              ],
+              onChanged: (value) {
+                if (value != null) setState(() => _dutyStatus = value);
+              },
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+                onPressed: () async {
+                  final value = await showDatePicker(
+                      context: context,
+                      initialDate: _licenseExpiry ??
+                          DateTime.now().add(const Duration(days: 365)),
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100));
+                  if (value != null) setState(() => _licenseExpiry = value);
+                },
+                icon: const Icon(Icons.badge_outlined),
+                label: Text(_licenseExpiry == null
+                    ? 'Licence expiry (optional)'
+                    : 'Licence expires: ${_formatDate(_licenseExpiry!)}')),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+                onPressed: () => _chooseDocument(identity: true),
+                icon: const Icon(Icons.badge_outlined),
+                label: Text(_idDocumentData == null
+                    ? 'Upload ID picture (optional)'
+                    : 'Change ID picture')),
+            if (_idDocumentData != null) ...[
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.memory(
+                      base64Decode(_idDocumentData!.split(',').last),
+                      height: 110,
+                      fit: BoxFit.contain)),
+              TextButton.icon(
+                  onPressed: () => setState(() => _idDocumentData = null),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove ID picture'))
+            ],
+            OutlinedButton.icon(
+                onPressed: () => _chooseDocument(identity: false),
+                icon: const Icon(Icons.credit_card_outlined),
+                label: Text(_licenseDocumentData == null
+                    ? 'Upload licence picture (optional)'
+                    : 'Change licence picture')),
+            if (_licenseDocumentData != null) ...[
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Image.memory(
+                      base64Decode(_licenseDocumentData!.split(',').last),
+                      height: 110,
+                      fit: BoxFit.contain)),
+              TextButton.icon(
+                  onPressed: () => setState(() => _licenseDocumentData = null),
+                  icon: const Icon(Icons.delete_outline),
+                  label: const Text('Remove licence picture'))
+            ],
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+                onPressed: () async {
+                  final value = await showDatePicker(
+                      context: context,
+                      initialDate: _joinedDate ?? DateTime.now(),
+                      firstDate: DateTime(2000),
+                      lastDate: DateTime(2100));
+                  if (value != null) setState(() => _joinedDate = value);
+                },
+                icon: const Icon(Icons.event_available_outlined),
+                label: Text(_joinedDate == null
+                    ? 'Joined date (optional)'
+                    : 'Joined: ${_formatDate(_joinedDate!)}')),
             const SizedBox(height: 12),
             DropdownButtonFormField<int>(
               initialValue: _vehicleId,
@@ -485,9 +745,22 @@ class _DriverCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    ImageProvider? photo;
+    try {
+      if (driver.photoData != null) {
+        photo = MemoryImage(base64Decode(driver.photoData!.split(',').last));
+      }
+    } on FormatException {
+      photo = null;
+    }
     return Card(
       child: ListTile(
-        leading: CircleAvatar(child: Text(driver.name.characters.first)),
+        leading: CircleAvatar(
+          backgroundImage: photo,
+          child: photo == null
+              ? Text(driver.name.characters.first.toUpperCase())
+              : null,
+        ),
         title: Text(driver.name),
         subtitle: Text(
           '${driver.vehicleRegistration ?? 'No vehicle'}'

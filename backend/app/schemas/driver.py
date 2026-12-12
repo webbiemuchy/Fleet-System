@@ -9,6 +9,19 @@ DriverName = Annotated[
 ]
 DriverPhone = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 PaymentFrequency = Literal["weekly", "monthly"]
+DutyStatus = Literal["on_duty", "off_duty", "on_leave"]
+DriverPhoto = Annotated[
+    str,
+    StringConstraints(
+        max_length=700_000, pattern=r"^data:image/(jpeg|png|webp);base64,"
+    ),
+]
+DriverDocumentPhoto = Annotated[
+    str,
+    StringConstraints(
+        max_length=700_000, pattern=r"^data:image/(jpeg|png|webp);base64,"
+    ),
+]
 
 
 class DriverCreate(BaseModel):
@@ -19,7 +32,19 @@ class DriverCreate(BaseModel):
     payment_frequency: PaymentFrequency
     first_due_date: date
     agreement_end_date: date | None = None
-    identification_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    identification_number: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=40)
+    ] | None = None
+    photo_data: DriverPhoto | None = None
+    qualifications: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    next_of_kin_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    next_of_kin_phone: DriverPhone | None = None
+    next_of_kin_id_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    id_document_data: DriverDocumentPhoto | None = None
+    license_document_data: DriverDocumentPhoto | None = None
+    license_expiry: date | None = None
+    duty_status: DutyStatus = "on_duty"
+    joined_date: date | None = None
 
     @field_validator("phone")
     @classmethod
@@ -30,7 +55,16 @@ class DriverCreate(BaseModel):
 class DriverUpdate(BaseModel):
     name: DriverName | None = None
     phone: DriverPhone | None = None
-    identification_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    identification_number: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=40)
+    ] | None = None
+    photo_data: DriverPhoto | None = None
+    qualifications: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    next_of_kin_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    next_of_kin_phone: DriverPhone | None = None
+    next_of_kin_id_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    id_document_data: DriverDocumentPhoto | None = None
+    license_document_data: DriverDocumentPhoto | None = None
 
 
 class AssignmentCreate(BaseModel):
@@ -55,7 +89,19 @@ class DriverAgreementCreate(BaseModel):
 class DriverEdit(BaseModel):
     name: DriverName
     phone: DriverPhone | None = None
-    identification_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    identification_number: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=40)
+    ] | None = None
+    photo_data: DriverPhoto | None = None
+    qualifications: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    next_of_kin_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    next_of_kin_phone: DriverPhone | None = None
+    next_of_kin_id_number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] | None = None
+    id_document_data: DriverDocumentPhoto | None = None
+    license_document_data: DriverDocumentPhoto | None = None
+    license_expiry: date | None = None
+    duty_status: DutyStatus = "on_duty"
+    joined_date: date | None = None
     vehicle_id: int = Field(gt=0)
     payment_amount: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
     payment_frequency: PaymentFrequency
@@ -77,3 +123,13 @@ class DriverRead(BaseModel):
     is_active: bool
     identification_number: str | None = None
     agreement_end_date: date | None = None
+    photo_data: str | None = None
+    qualifications: str | None = None
+    next_of_kin_name: str | None = None
+    next_of_kin_phone: str | None = None
+    next_of_kin_id_number: str | None = None
+    id_document_data: str | None = None
+    license_document_data: str | None = None
+    license_expiry: date | None = None
+    duty_status: DutyStatus = "on_duty"
+    joined_date: date | None = None
