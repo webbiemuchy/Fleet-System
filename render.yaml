@@ -11,15 +11,11 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
-      - key: SMTP_HOST
+      - key: GOOGLE_OAUTH_CLIENT_ID
         sync: false
-      - key: SMTP_PORT
-        value: "587"
-      - key: SMTP_USERNAME
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
         sync: false
-      - key: SMTP_PASSWORD
+      - key: GOOGLE_OAUTH_REFRESH_TOKEN
         sync: false
-      - key: SMTP_FROM_EMAIL
-        sync: false
-      - key: SMTP_STARTTLS
-        value: "true"
+      - key: EMAIL_FROM_ADDRESS
+        value: mxmfleetmanagement@gmail.com

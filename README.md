@@ -61,10 +61,17 @@ inactivity. Check the providers' current limits before deploying.
 The API requires a verified email account for all business data. Anyone can
 register from the app; each new account creates a separate fleet workspace.
 Workspace admins can invite team members who must verify their email before
-signing in. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
-`SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_STARTTLS` on Render to deliver
-verification codes. The initial rollout migration intentionally clears all
-existing user accounts and fleet records so the deployment starts clean.
+signing in. Verification mail is sent through the Gmail API from
+`mxmfleetmanagement@gmail.com`. Configure `GOOGLE_OAUTH_CLIENT_ID`,
+`GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REFRESH_TOKEN` on Render after
+authorizing the Gmail API `gmail.send` scope for that account. Keep the client
+secret and refresh token in Render secrets, not source control. Create a Google
+Cloud project, enable Gmail API, and authorize only the `gmail.send` scope for
+the sender account. Obtain a refresh token for offline use and put all three
+OAuth values in the Render environment. The [Gmail API sending guide](https://developers.google.com/workspace/gmail/api/guides/sending)
+describes the message format and send endpoint. The initial rollout migration
+intentionally clears all existing user accounts and fleet records so the
+deployment starts clean.
 
 Set a unique,
 random `JWT_SECRET` of at least 32 characters in production; Render prompts for

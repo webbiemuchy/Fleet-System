@@ -9,12 +9,10 @@ class Settings(BaseSettings):
         default="local-development-only-change-this-secret-before-deploying",
         min_length=32,
     )
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_username: str = ""
-    smtp_password: str = ""
-    smtp_from_email: str = ""
-    smtp_starttls: bool = True
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    google_oauth_refresh_token: str = ""
+    email_from_address: str = "mxmfleetmanagement@gmail.com"
 
     @field_validator("database_url")
     @classmethod
