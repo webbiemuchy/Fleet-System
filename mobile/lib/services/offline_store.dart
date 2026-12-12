@@ -217,6 +217,52 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
           }
         }
       }
+      if (mutation.method == 'POST' &&
+          mutationPath == '/api/v1/payments' &&
+          path == '/api/v1/payments') {
+        final obligationId = mutation.body['obligation_id'];
+        final index = result.indexWhere((item) => item['id'] == obligationId);
+        if (index >= 0) {
+          final obligation = result[index];
+          final amount =
+              double.tryParse('${mutation.body['amount_received']}') ?? 0;
+          final received =
+              double.tryParse('${obligation['amount_received']}') ?? 0;
+          final expected =
+              double.tryParse('${obligation['expected_amount']}') ?? 0;
+          final total = received + amount;
+          final outstanding = (expected - total).clamp(0, expected).toDouble();
+          final dueDate = DateTime.tryParse('${obligation['due_date']}');
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          obligation['amount_received'] = total;
+          obligation['outstanding_amount'] = outstanding;
+          obligation['status'] = outstanding <= 0
+              ? 'paid'
+              : total > 0
+                  ? 'partially_paid'
+                  : dueDate == null || dueDate.isAfter(today)
+                      ? 'upcoming'
+                      : dueDate.isAtSameMomentAs(today)
+                          ? 'due'
+                          : 'overdue';
+          final history = List<Map<String, dynamic>>.from(
+              (obligation['payments'] as List? ?? const [])
+                  .map((item) => Map<String, dynamic>.from(item as Map)));
+          history.add({
+            'id': mutation.localId ?? -mutation.id,
+            'amount_received': amount,
+            'payment_date': mutation.body['payment_date'],
+            'note': mutation.body['note'],
+            'method': mutation.body['method'] ?? 'other',
+            'confirmed_at': DateTime.now().toIso8601String(),
+            'receipt_reference': null,
+            'idempotency_key': mutation.body['idempotency_key'] ?? mutation.key,
+          });
+          obligation['payments'] = history;
+        }
+        continue;
+      }
       if (mutation.method == 'POST' && mutationPath == path) {
         final item = {
           ...mutation.body,

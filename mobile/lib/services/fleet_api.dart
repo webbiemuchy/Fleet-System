@@ -98,8 +98,8 @@ class FleetApi extends ChangeNotifier {
 
   Future<void> _refreshRestoredSession(String token) async {
     try {
-      final user = await _send(
-          'GET', _baseUri.resolve('/api/v1/auth/me').toString());
+      final user =
+          await _send('GET', _baseUri.resolve('/api/v1/auth/me').toString());
       if (_accessToken != token) return;
       _signedInUser = Map<String, dynamic>.from(user as Map);
       _setOfflineNamespace(_signedInUser!);
@@ -235,16 +235,20 @@ class FleetApi extends ChangeNotifier {
     if (_forcedOffline) return;
     if (_syncing) return;
     _syncing = true;
-    _syncError = null;
     notifyListeners();
     var reachable = false;
     var dataChanged = false;
     try {
-      if (retryConflicts) await _offline.retryConflicts();
+      if (retryConflicts) {
+        await _offline.retryConflicts();
+        _syncError = null;
+      } else if ((await _offline.conflicts()).isEmpty) {
+        _syncError = null;
+      }
       var canSync = false;
       try {
-        // The API has no /api/v1/ index route. Probe the public health route so
-        // queued mutations are actually replayed after connectivity returns.
+        // Probe the public health route so reachability checks do not depend on
+        // an authenticated API endpoint.
         await _send('GET', _baseUri.resolve('/health').toString());
         reachable = true;
         canSync = true;
@@ -314,6 +318,7 @@ class FleetApi extends ChangeNotifier {
     } finally {
       _online = reachable;
       _pending = await _offline.pendingCount();
+      if (_pending == 0) _syncError = null;
       if (dataChanged) _dataRevision++;
       _syncing = false;
       notifyListeners();
@@ -677,11 +682,11 @@ class FleetApi extends ChangeNotifier {
           idempotencyKey: idempotencyKey);
       _online = true;
       _sessionExpired = false;
-      _syncError = null;
       if (method == 'GET') {
         await _offline.saveResponse(uri.toString(), result);
       }
       _pending = await _offline.pendingCount();
+      if (_pending == 0) _syncError = null;
       if (method != 'GET') _dataRevision++;
       notifyListeners();
       // Keep locally queued creates visible when a network transition makes

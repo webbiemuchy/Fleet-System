@@ -28,35 +28,9 @@ class _PaymentsPageState extends State<PaymentsPage> {
   }
 
   Future<void> _recordPayment(PaymentObligation obligation) async {
-    final draft = await showModalBottomSheet<_PaymentDraft>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => _PaymentFormSheet(obligation: obligation),
-    );
-    if (draft == null || !mounted) return;
-    try {
-      await widget.api.recordPayment(
-        obligationId: obligation.id,
-        amountReceived: draft.amount,
-        paymentDate: draft.date,
-        note: draft.note,
-        method: draft.method,
-        idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString(),
-      );
-      if (!mounted) return;
+    if (await showRecordPaymentSheet(context, widget.api, obligation) &&
+        mounted) {
       _reload();
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('Payment recorded as received.')),
-        );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-            SnackBar(content: Text('Could not record payment: $error')));
     }
   }
 
@@ -168,6 +142,48 @@ class _PaymentsPageState extends State<PaymentsPage> {
     return obligation.status == PaymentStatus.partiallyPaid
         ? _filter == 'partially_paid'
         : obligation.status.name == _filter;
+  }
+}
+
+Future<bool> showRecordPaymentSheet(
+  BuildContext context,
+  FleetApi api,
+  PaymentObligation obligation,
+) async {
+  final draft = await showModalBottomSheet<_PaymentDraft>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    builder: (context) => _PaymentFormSheet(obligation: obligation),
+  );
+  if (draft == null || !context.mounted) return false;
+  try {
+    final payment = await api.recordPayment(
+      obligationId: obligation.id,
+      amountReceived: draft.amount,
+      paymentDate: draft.date,
+      note: draft.note,
+      method: draft.method,
+      idempotencyKey: DateTime.now().microsecondsSinceEpoch.toString(),
+    );
+    if (!context.mounted) return true;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+            content: Text(payment.id < 0
+                ? 'Payment saved offline and queued to sync.'
+                : 'Payment recorded as received.')),
+      );
+    return true;
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+            SnackBar(content: Text('Could not record payment: $error')));
+    }
+    return false;
   }
 }
 

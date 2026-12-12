@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/drivers_page.dart';
 import 'screens/financial_report.dart';
 import 'screens/maintenance_page.dart';
+import 'screens/payments_page.dart' show showRecordPaymentSheet;
 import 'screens/reminders_page.dart';
 import 'screens/vehicles_page.dart';
 import 'services/csv_export.dart';
@@ -1688,6 +1689,11 @@ class _FinanceRouteState extends State<_FinanceRoute> {
             : d.payments
                 .where((payment) => payment.vehicleId == widget.vehicleId)
                 .toList();
+        final collectablePayments = payments
+            .where((payment) =>
+                !payment.isExcludedFromProjection &&
+                payment.outstandingAmount > 0)
+            .toList();
         final selectedVehicle = widget.vehicleId == null
             ? null
             : d.vehicles
@@ -1771,6 +1777,37 @@ class _FinanceRouteState extends State<_FinanceRoute> {
                     tooltip: 'Log expense')
               ]),
               const Text('Rent collected against what the fleet costs you'),
+              const SizedBox(height: 14),
+              const _SectionLabel('PAYMENTS TO RECORD'),
+              const SizedBox(height: 6),
+              if (collectablePayments.isEmpty)
+                const _Panel(child: Text('No outstanding payments to record.')),
+              for (final obligation in collectablePayments)
+                Card(
+                    child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(obligation.driverName,
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
+                              const SizedBox(height: 3),
+                              Text(
+                                  '${obligation.vehicleRegistration ?? 'No vehicle'} · due ${_shortDate(obligation.dueDate)}'),
+                              const SizedBox(height: 3),
+                              Text(
+                                  '${_money(obligation.outstandingAmount)} outstanding'),
+                              const SizedBox(height: 8),
+                              FilledButton.icon(
+                                  onPressed: () async {
+                                    final saved = await showRecordPaymentSheet(
+                                        context, widget.api, obligation);
+                                    if (saved && mounted) setState(_load);
+                                  },
+                                  icon: const Icon(Icons.check),
+                                  label: const Text('Record payment'))
+                            ]))),
               const SizedBox(height: 14),
               SingleChildScrollView(
                   scrollDirection: Axis.horizontal,

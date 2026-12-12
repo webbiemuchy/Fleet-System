@@ -187,6 +187,52 @@ class FleetOfflineStore implements FleetOfflineStoreContract {
     for (final item in await mutations()) {
       final segments =
           item.path.split('/').where((part) => part.isNotEmpty).toList();
+      if (item.method == 'POST' &&
+          item.path == '/api/v1/payments' &&
+          path == '/api/v1/payments') {
+        final obligationId = item.body['obligation_id'];
+        final index = result.indexWhere((row) => row['id'] == obligationId);
+        if (index >= 0) {
+          final obligation = result[index];
+          final amount =
+              double.tryParse('${item.body['amount_received']}') ?? 0;
+          final received =
+              double.tryParse('${obligation['amount_received']}') ?? 0;
+          final expected =
+              double.tryParse('${obligation['expected_amount']}') ?? 0;
+          final total = received + amount;
+          final outstanding = (expected - total).clamp(0, expected).toDouble();
+          final dueDate = DateTime.tryParse('${obligation['due_date']}');
+          final now = DateTime.now();
+          final today = DateTime(now.year, now.month, now.day);
+          obligation['amount_received'] = total;
+          obligation['outstanding_amount'] = outstanding;
+          obligation['status'] = outstanding <= 0
+              ? 'paid'
+              : total > 0
+                  ? 'partially_paid'
+                  : dueDate == null || dueDate.isAfter(today)
+                      ? 'upcoming'
+                      : dueDate.isAtSameMomentAs(today)
+                          ? 'due'
+                          : 'overdue';
+          final history = List<Map<String, dynamic>>.from(
+              (obligation['payments'] as List? ?? const [])
+                  .map((payment) => Map<String, dynamic>.from(payment as Map)));
+          history.add({
+            'id': item.localId ?? -item.id,
+            'amount_received': amount,
+            'payment_date': item.body['payment_date'],
+            'note': item.body['note'],
+            'method': item.body['method'] ?? 'other',
+            'confirmed_at': DateTime.now().toIso8601String(),
+            'receipt_reference': null,
+            'idempotency_key': item.body['idempotency_key'] ?? item.key,
+          });
+          obligation['payments'] = history;
+        }
+        continue;
+      }
       if (item.method == 'POST' && item.path == path) {
         result.add({...item.body, 'id': item.localId ?? -item.id});
       } else if ((item.method == 'PATCH' || item.method == 'PUT') &&

@@ -769,18 +769,24 @@ class _DriverCard extends StatelessWidget {
           ' · first due ${_formatDate(driver.firstDueDate)}',
         ),
         isThreeLine: true,
-        trailing: PopupMenuButton<String>(
-            onSelected: (value) {
-              if (value == 'assign') onAssign();
-              if (value == 'edit') onEdit();
-              if (value == 'delete') onDelete();
-            },
-            itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'assign', child: Text('Assign vehicle')),
-                  PopupMenuItem(value: 'edit', child: Text('Edit driver')),
-                  PopupMenuItem(
-                      value: 'delete', child: Text('Delete permanently'))
-                ]),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          IconButton(
+            tooltip: 'Delete driver',
+            onPressed: onDelete,
+            icon: Icon(Icons.delete_outline,
+                color: Theme.of(context).colorScheme.error),
+          ),
+          PopupMenuButton<String>(
+              onSelected: (value) {
+                if (value == 'assign') onAssign();
+                if (value == 'edit') onEdit();
+              },
+              itemBuilder: (_) => const [
+                    PopupMenuItem(
+                        value: 'assign', child: Text('Assign vehicle')),
+                    PopupMenuItem(value: 'edit', child: Text('Edit driver')),
+                  ]),
+        ]),
       ),
     );
   }
