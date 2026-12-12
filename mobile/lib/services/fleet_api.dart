@@ -261,7 +261,8 @@ class FleetApi extends ChangeNotifier {
           try {
             final body = await _rewriteIds(mutation.body);
             final path = await _rewritePath(mutation.path);
-            final result = await _send(mutation.method, path,
+            final result = await _send(
+                mutation.method, _baseUri.resolve(path).toString(),
                 body: body, idempotencyKey: mutation.key);
             reachable = true;
             if (mutation.localId != null &&
