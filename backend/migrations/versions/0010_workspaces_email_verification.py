@@ -8,7 +8,7 @@ from alembic import op
 import sqlalchemy as sa
 
 
-revision = "0010_workspaces_email_verification"
+revision = "0010_workspace_auth"
 down_revision = "0009_driver_vehicle_profiles"
 branch_labels = None
 depends_on = None
