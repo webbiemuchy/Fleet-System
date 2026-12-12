@@ -58,10 +58,11 @@ inactivity. Check the providers' current limits before deploying.
    flutter build apk --release --dart-define=API_BASE_URL=https://your-api.onrender.com
    ```
 
-The API requires a verified email account for all business data. Anyone can
-register from the app; each new account creates a separate fleet workspace.
-Workspace admins can invite team members who must verify their email before
-signing in. Verification mail is sent through the Gmail API from
+Anyone can register from the app; each new account creates a separate fleet
+workspace and signs in immediately. Email verification is temporarily disabled
+for account registration and login while the app is being tested. Workspace
+admins can still invite team members, who receive a verification email before
+setting their password. Verification mail is sent through the Gmail API from
 `mxmfleetmanagement@gmail.com`. Configure `GOOGLE_OAUTH_CLIENT_ID`,
 `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REFRESH_TOKEN` on Render after
 authorizing the Gmail API `gmail.send` scope for that account. Keep the client

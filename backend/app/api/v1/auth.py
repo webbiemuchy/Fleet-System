@@ -68,8 +68,8 @@ def _send_code(user: User, code: str) -> None:
         ) from error
 
 
-@router.post("/register", status_code=status.HTTP_202_ACCEPTED)
-def register(payload: RegistrationCreate, db: Session = Depends(get_db)) -> dict[str, str]:
+@router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegistrationCreate, db: Session = Depends(get_db)) -> AuthResponse:
     email = payload.email.strip().lower()
     if db.scalar(select(User.id).where(User.email == email)) is not None:
         raise HTTPException(status_code=409, detail="An account with that email already exists.")
@@ -82,17 +82,17 @@ def register(payload: RegistrationCreate, db: Session = Depends(get_db)) -> dict
         display_name=payload.display_name.strip(),
         password_hash=hash_password(payload.password),
         role="admin",
-        email_verified=False,
+        # Email delivery is temporarily disabled while the app is being tested.
+        email_verified=True,
     )
     db.add(user)
-    code = _issue_code(user)
     try:
         db.commit()
     except IntegrityError as error:
         db.rollback()
         raise HTTPException(status_code=409, detail="An account with that email already exists.") from error
-    _send_code(user, code)
-    return {"detail": "Enter the verification code sent to your email."}
+    db.refresh(user)
+    return AuthResponse(access_token=create_access_token(user), user=UserRead.model_validate(user))
 
 
 @router.post("/verify-email", response_model=AuthResponse)
@@ -138,8 +138,11 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
     user = db.scalar(select(User).where(User.email == payload.email.strip().lower()))
     if user is None or user.password_hash is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Email or password is incorrect.")
+    # Allow existing accounts created before email delivery was configured to sign in.
     if not user.email_verified:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Verify your email before signing in.")
+        user.email_verified = True
+        db.commit()
+        db.refresh(user)
     return AuthResponse(access_token=create_access_token(user), user=UserRead.model_validate(user))
 
 

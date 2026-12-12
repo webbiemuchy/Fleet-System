@@ -200,8 +200,10 @@ class _AuthGateState extends State<_AuthGate> {
     setState(() => _user = user);
   }
 
-  Future<void> _register(String name, String email, String password) =>
-      widget.api.register(name, email, password);
+  Future<void> _register(String name, String email, String password) async {
+    final user = await widget.api.register(name, email, password);
+    _finishAuthentication(user);
+  }
 
   Future<void> _resendCode(String email) =>
       widget.api.resendVerification(email);
@@ -359,12 +361,6 @@ class _SignInPageStateV2 extends State<_SignInPage> {
               'Use a password with at least 12 characters.');
         }
         await widget.onRegister(_name.text, _email.text, _password.text);
-        if (mounted) {
-          setState(() {
-            _mode = 'verify';
-            _registrationStarted = true;
-          });
-        }
       } else {
         await widget.onVerify(
             _email.text,

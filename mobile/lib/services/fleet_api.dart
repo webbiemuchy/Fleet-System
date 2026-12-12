@@ -116,13 +116,15 @@ class FleetApi extends ChangeNotifier {
     return _signedInUser!;
   }
 
-  Future<void> register(String name, String email, String password) async {
+  Future<Map<String, dynamic>> register(
+      String name, String email, String password) async {
     await _send('POST', _baseUri.resolve('/api/v1/auth/register').toString(),
         body: {
           'display_name': name.trim(),
           'email': email.trim().toLowerCase(),
           'password': password,
         });
+    return signIn(email, password);
   }
 
   Future<void> resendVerification(String email) async {
