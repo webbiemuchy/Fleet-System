@@ -11,7 +11,7 @@ import 'offline_store_contract.dart';
 
 const _defaultApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'http://192.168.88.34:8000',
+  defaultValue: 'https://mxm-fleet-api.onrender.com',
 );
 
 class FleetApi extends ChangeNotifier {
@@ -52,8 +52,13 @@ class FleetApi extends ChangeNotifier {
     if (_accessToken == null) return null;
     final savedUser = await _secureStorage.read(key: 'mxm_signed_in_user');
     if (savedUser != null) {
-      _setOfflineNamespace(
-          Map<String, dynamic>.from(jsonDecode(savedUser) as Map));
+      _signedInUser = Map<String, dynamic>.from(jsonDecode(savedUser) as Map);
+      _setOfflineNamespace(_signedInUser!);
+      // Render the cached session immediately. Validate it in the background
+      // so a sleeping API does not keep the user on a startup spinner.
+      _online = false;
+      unawaited(_refreshRestoredSession(_accessToken!));
+      return _signedInUser;
     }
     try {
       final user =
@@ -89,6 +94,34 @@ class FleetApi extends ChangeNotifier {
       _online = false;
       return _signedInUser;
     }
+  }
+
+  Future<void> _refreshRestoredSession(String token) async {
+    try {
+      final user = await _send(
+          'GET', _baseUri.resolve('/api/v1/auth/me').toString());
+      if (_accessToken != token) return;
+      _signedInUser = Map<String, dynamic>.from(user as Map);
+      _setOfflineNamespace(_signedInUser!);
+      await _secureStorage.write(
+          key: 'mxm_signed_in_user', value: jsonEncode(_signedInUser));
+      _online = true;
+      _sessionExpired = false;
+      _syncError = null;
+    } on FleetApiException catch (error) {
+      if (_accessToken != token) return;
+      _online = true;
+      _sessionExpired = error.statusCode == 401;
+      _syncError = error.statusCode == 401 ? null : error.message;
+    } on http.ClientException {
+      if (_accessToken != token) return;
+      _online = false;
+    } on TimeoutException {
+      if (_accessToken != token) return;
+      _online = false;
+      _syncError = 'The server timed out. Cached data is available offline.';
+    }
+    notifyListeners();
   }
 
   Future<Map<String, dynamic>> signIn(String email, String password) async {
@@ -210,7 +243,9 @@ class FleetApi extends ChangeNotifier {
       if (retryConflicts) await _offline.retryConflicts();
       var canSync = false;
       try {
-        await _send('GET', _baseUri.resolve('/api/v1/').toString());
+        // The API has no /api/v1/ index route. Probe the public health route so
+        // queued mutations are actually replayed after connectivity returns.
+        await _send('GET', _baseUri.resolve('/health').toString());
         reachable = true;
         canSync = true;
         _sessionExpired = false;
@@ -642,10 +677,15 @@ class FleetApi extends ChangeNotifier {
       _online = true;
       _sessionExpired = false;
       _syncError = null;
-      if (method == 'GET') await _offline.saveResponse(uri.toString(), result);
+      if (method == 'GET') {
+        await _offline.saveResponse(uri.toString(), result);
+      }
       _pending = await _offline.pendingCount();
       if (method != 'GET') _dataRevision++;
       notifyListeners();
+      // Keep locally queued creates visible when a network transition makes
+      // this request succeed before the background queue has replayed them.
+      if (method == 'GET') return _offline.overlay(uri.path, result);
       return result;
     } on FleetApiException catch (error) {
       _online = true;

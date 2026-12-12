@@ -51,11 +51,11 @@ inactivity. Check the providers' current limits before deploying.
 3. Render runs `alembic upgrade head` before starting the API and checks
    `/health`. The new database starts empty; local database records are not
    copied automatically.
-4. Build the Android app with the deployed Render URL:
+4. Build the Android app against the deployed Render API:
 
    ```powershell
    cd mobile
-   flutter build apk --release --dart-define=API_BASE_URL=https://your-api.onrender.com
+   flutter build apk --release --dart-define=API_BASE_URL=https://mxm-fleet-api.onrender.com
    ```
 
 Anyone can register from the app; each new account creates a separate fleet
@@ -106,16 +106,16 @@ flutter run
 
 The Android platform files are already included in the project. If Flutter cannot find the Android SDK, install Android Studio and its Android SDK tools, then run `flutter doctor --android-licenses` and `flutter doctor`.
 
-The app defaults to `http://192.168.88.34:8000`, the current Wi-Fi address shown by `ipconfig` on this development machine. The backend must be running with Docker Compose, and the phone must be on the same Wi-Fi network as the PC. If the PC's address changes, update it at run time with the computer's current Wi-Fi IPv4 address:
+The app defaults to the deployed Render API at `https://mxm-fleet-api.onrender.com`, so it can sync from any network. For local development only, override the API URL and use the computer's LAN address when testing on a physical phone:
 
 ```powershell
 flutter run --dart-define=API_BASE_URL=http://192.168.88.34:8000
 ```
 
-Use `http://10.0.2.2:8000` for the standard Android emulator, or replace the example with the computer's current LAN IP. Build a release APK with:
+Use `http://10.0.2.2:8000` for the standard Android emulator. To run or build against Render, the default is already configured; an explicit release command is:
 
 ```powershell
-flutter build apk --release --dart-define=API_BASE_URL=http://192.168.1.10:8000
+flutter build apk --release --dart-define=API_BASE_URL=https://mxm-fleet-api.onrender.com
 ```
 
 ## Backend development
